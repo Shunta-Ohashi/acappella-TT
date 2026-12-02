@@ -432,7 +432,7 @@ supabase db push --linked --dry-run
 （DB `postgres`、ユーザー `postgres.sqrbioyjhxoehbmacujf`）です。同じPCから同じ
 Host・Portへの `Test-NetConnection` はeduroamとmeijoでFalse、スマホのテザリングでTrue。
 テザリングで上記dry-runが成功しました。学校側の具体的な遮断原因は未確定です。
-Codexの実行環境からのTCP到達性は別途確認します。
+今回のCodex実行環境からも同じSession PoolerへのTCP接続を別途確認しました。
 
 ### 再開後の適用順
 
@@ -450,7 +450,36 @@ Codexの実行環境からのTCP到達性は別途確認します。
    認可readを使用します。既存の運営Previewは従来のRPCで動作します。配布候補の
    Preview URLがVercelログインを求めず開けることを、セッションのない端末で確認します。
 
+### 2026-12-02 JSTの適用と専用Preview
+
+- 専用Supabase `sqrbioyjhxoehbmacujf` の直前履歴は#16までの16件。候補コミット
+  `bf92ef56769c1f80f094fe713fbce4700a75893f` の#17と、上記本人dry-runのSHA-256が
+  一致しました。CodexがCLI `2.120.0` で
+  `20261127141022_live_timetable_public_view_management.sql` の1件を適用し、
+  `ApplyExitCode=0` でした。
+- 適用後の履歴とcatalogで、先行16件と#17の1件、新RPCの実効EXECUTE権限
+  （authenticatedに付与、anon・PUBLIC・service_roleに付与なし）、内部更新関数の
+  非公開、匿名のLiveテーブル権限なしを確認しました。旧read・Stage操作を含む
+  既存5関数の定義は一致し、更新された旧進行切替は従来の引数を保ち、
+  `publicViewEnabled` を返却から除外する定義を確認しました。
+- 同コミットをpushし、[GitHub CI](https://github.com/Shunta-Ohashi/acappella-TT/actions/runs/46782370777)
+  のNodeとDenoの両ジョブが成功しました。専用Vercel Project
+  `prj_UOP4BmgnG7BgalwWxkkyNFnF490Y` のPreview
+  `dpl_9GEuhQcHHLcHrxJPDLRWw6yXvVLy` は09:51:26 JSTにREADY。
+  固定ホストがこの配備とコミットを指すことをVercel APIで照合しました。
+- 認証情報・CookieなしのGETは固定ホストでHTTP 200、固有URLではVercel認証へHTTP 302。
+  新規Chromeプロファイルで、存在しない公開IDを使った実アプリのPOSTが
+  `sqrbioyjhxoehbmacujf.supabase.co` の `load_live_timetable_public` に届きHTTP 200、
+  画面は「公開中のLive TTが見つかりません。」と表示しました。本人のMagic Linkログイン、
+  公開済み合成Eventを使ったスマホの通し確認は未実施です。
+
 ### 合成イベントを使う通し確認
+
+Ownerと未ログインの閲覧側は、
+[固定ブランチPreview](https://acappella-tt-live-test-git-feature-live-tt-27f486-shunta-ohashi.vercel.app/)
+を使用します。今回の確認には専用Workspace `e73db27b-f32b-4310-8498-6a21269bd065` の
+共有可能な合成データだけを使います。必要に応じてOwnerが「【検証用】公開Liveスマホ確認」を
+新規作成し、Stage 1件と架空の演目2件を用意します。そのEventの作成・操作は本人確認時に行います。
 
 1. 専用WorkspaceのOwnerで、共有可能な合成データだけをCloud保存し、Live投影を作成します。
    Live進行をONにし、「閲覧公開」は非公開、URLコピーは無効であることを確認します。
@@ -465,3 +494,11 @@ Codexの実行環境からのTCP到達性は別途確認します。
 5. 明示的に再公開して同じURLを確認します。Live進行OFFで閲覧公開も停止し、進行を再び
    ONにするだけでは匿名から見えないことを同じURLで確認します。試験終了時は合成Eventの
    公開と進行をOFFにし、試験で追加した担当割当だけを解除します。
+
+本人は「【検証用】公開Liveスマホ確認」の「公開確認Stage」で、Ownerログインから
+上記の通し確認と終了時の片付けまで適切に動作したと報告しました。本人の説明では画像に
+「次の開始待ち」「公開確認Bの演奏中」「全演目終了」が写っています。端末・OSバージョン、回線、
+操作の正確な時刻、DB保存状態の実測はありません。
+
+「その次の枠」追加後の本人確認は、共有可能な未開始の合成演目を3枠以上用意し、
+1枠目が演奏中のときに「次の枠」「その次の枠」と予定時刻を確認する範囲です。

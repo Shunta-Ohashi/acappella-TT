@@ -43,12 +43,16 @@ export const resolvePublicLiveTimetableSelection = (
 }
 
 export const getPublicLiveTimetableSummary = (stage: LiveTimetableStageView) => {
-  const current = stage.entries.find(entry => entry.position === stage.currentEntryPosition)
-  const next = stage.entries.find(entry => entry.position === stage.nextEntryPosition)
+  const entries = stage.entries.toSorted((left, right) => left.position - right.position)
+  const current = entries.find(entry => entry.position === stage.currentEntryPosition)
+  const next = entries.find(entry => entry.position === stage.nextEntryPosition)
+  const following = next && entries.find(entry =>
+    entry.position > next.position && entry.status === 'pending')
   const nextPerformance = next?.kind === 'break'
-    ? stage.entries.find(entry => entry.position === stage.nextPerformancePosition)
+    ? entries.find(entry =>
+      entry.position === stage.nextPerformancePosition && entry.position !== following?.position)
     : undefined
-  return { current, next, nextPerformance }
+  return { entries, current, next, following, nextPerformance }
 }
 
 export const formatPublicLivePlannedMinute = (minute: number): string => {

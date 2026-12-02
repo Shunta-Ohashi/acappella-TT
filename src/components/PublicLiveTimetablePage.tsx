@@ -68,13 +68,24 @@ const entryName = (entry: LiveTimetableEntryView) =>
 const currentEntryLabel = (entry: LiveTimetableEntryView) =>
   entry.kind === 'break' ? '休憩中' : '演奏中'
 
-const plannedRange = (entry: LiveTimetableEntryView) =>
-  `${formatPublicLivePlannedMinute(entry.plannedStartMinute)}〜${formatPublicLivePlannedMinute(entry.plannedEndMinute)}`
+function PlannedRange({ entry }: { entry: LiveTimetableEntryView }) {
+  return (
+    <>
+      <span className="public-live-time-point">{formatPublicLivePlannedMinute(entry.plannedStartMinute)}</span>
+      <span className="public-live-time-point">〜{formatPublicLivePlannedMinute(entry.plannedEndMinute)}</span>
+    </>
+  )
+}
 
-function EntryTimes({ entry, timeZone }: { entry: LiveTimetableEntryView; timeZone: string }) {
+function EntryTimes({ entry, timeZone, showPlanned = true }: {
+  entry: LiveTimetableEntryView
+  timeZone: string
+  showPlanned?: boolean
+}) {
+  if (!showPlanned && !entry.actualStartedAt && !entry.actualEndedAt) return null
   return (
     <dl className="public-live-times">
-      <div><dt>予定</dt><dd>{plannedRange(entry)}</dd></div>
+      {showPlanned && <div><dt>予定</dt><dd><PlannedRange entry={entry} /></dd></div>}
       {entry.actualStartedAt && (
         <div>
           <dt>実開始</dt>
@@ -93,28 +104,27 @@ function EntryTimes({ entry, timeZone }: { entry: LiveTimetableEntryView; timeZo
 
 function UpcomingEntry({ title, entry }: {
   title: string
-  entry?: LiveTimetableEntryView
+  entry: LiveTimetableEntryView
 }) {
   return (
     <div>
       <dt>{title}</dt>
       <dd>
-        {entry ? (
-          <>
-            <strong>{entryName(entry)}</strong>
-            <span>予定 {plannedRange(entry)}</span>
-          </>
-        ) : '次の枠はありません'}
+        <strong>{entryName(entry)}</strong>
+        <span className="public-live-upcoming-time">
+          予定 <strong>{formatPublicLivePlannedMinute(entry.plannedStartMinute)}</strong>
+          <span>〜{formatPublicLivePlannedMinute(entry.plannedEndMinute)}</span>
+        </span>
       </dd>
     </div>
   )
 }
 
 function StageProgress({ stage, timeZone }: { stage: LiveTimetableStageView; timeZone: string }) {
-  const { current, next, nextPerformance } = getPublicLiveTimetableSummary(stage)
+  const { entries, current, next, following, nextPerformance } = getPublicLiveTimetableSummary(stage)
   return (
     <>
-      <section className="public-live-panel" aria-labelledby="public-live-progress">
+      <section className="public-live-progress" aria-labelledby="public-live-progress">
         <div className="public-live-row">
           <h2 id="public-live-progress">進行状況</h2>
           {!current && (
@@ -132,16 +142,19 @@ function StageProgress({ stage, timeZone }: { stage: LiveTimetableStageView; tim
             <EntryTimes entry={current} timeZone={timeZone} />
           </div>
         ) : <p className="public-live-no-current">進行中の枠はありません</p>}
-        <dl className="public-live-upcoming">
-          <UpcomingEntry title="次の枠" entry={next} />
-          {nextPerformance && <UpcomingEntry title="次の出演" entry={nextPerformance} />}
-        </dl>
+        {next ? (
+          <dl className="public-live-panel public-live-upcoming">
+            <UpcomingEntry title="次の枠" entry={next} />
+            {following && <UpcomingEntry title="その次の枠" entry={following} />}
+            {nextPerformance && <UpcomingEntry title="次の出演" entry={nextPerformance} />}
+          </dl>
+        ) : <p className="public-live-no-current">次の枠はありません</p>}
       </section>
       <section className="public-live-panel" aria-labelledby="public-live-list">
         <h2 id="public-live-list">進行一覧</h2>
-        {stage.entries.length === 0 ? <p>このStageに進行枠はありません。</p> : (
+        {entries.length === 0 ? <p>このStageに進行枠はありません。</p> : (
           <ol className="public-live-entries" role="list">
-            {stage.entries.toSorted((left, right) => left.position - right.position).map(entry => {
+            {entries.map(entry => {
               const isCurrent = current?.position === entry.position
               return (
                 <li
@@ -150,13 +163,14 @@ function StageProgress({ stage, timeZone }: { stage: LiveTimetableStageView; tim
                   data-kind={entry.kind}
                   data-progress={entry.status}
                 >
-                  <div className="public-live-row">
+                  <div className="public-live-entry-heading">
                     <strong>{entryName(entry)}</strong>
                     <span className="public-live-status">
                       {isCurrent ? currentEntryLabel(entry) : entryStatusLabels[entry.status]}
                     </span>
                   </div>
-                  <EntryTimes entry={entry} timeZone={timeZone} />
+                  <div className="public-live-entry-plan">予定 <PlannedRange entry={entry} /></div>
+                  <EntryTimes entry={entry} timeZone={timeZone} showPlanned={false} />
                 </li>
               )
             })}
@@ -245,58 +259,61 @@ function PublicLiveTimetableView({ publicId, config }: {
 
   return (
     <main className="public-live" aria-labelledby="public-live-title">
-      <header className="public-live-panel">
-        <h1 id="public-live-title">{timetable?.eventName ?? 'Live TT'}</h1>
+      <header className="public-live-header">
+        <div className="public-live-header-heading">
+          <h1 id="public-live-title">{timetable?.eventName ?? 'Live TT'}</h1>
+          <button type="button" disabled={state.refreshing} onClick={() => void syncRef.current?.refresh(true)}>
+            {state.refreshing ? '取得中…' : '更新'}
+          </button>
+        </div>
         <div className="public-live-row public-live-sync">
           <span>最終取得 {date ? (
             <time dateTime={date.toISOString()}>
               {date.toLocaleTimeString('ja-JP', { hourCycle: 'h23' })}
             </time>
           ) : '—'}</span>
-          <button type="button" disabled={state.refreshing} onClick={() => void syncRef.current?.refresh(true)}>
-            {state.refreshing ? '取得中…' : '更新'}
-          </button>
+          {timetable && <span>表示時刻 {timetable.timeZone}</span>}
         </div>
+        {selected?.day && (
+          <section className="public-live-filters" aria-label="表示対象">
+            <label>
+              開催日
+              <select
+                value={selected.day.position}
+                onChange={event => {
+                  const dayPosition = Number(event.currentTarget.value)
+                  setView(previous => ({ ...previous, selection: { dayPosition } }))
+                }}
+              >
+                {selected.days.map(day => <option key={day.position} value={day.position}>{day.date}</option>)}
+              </select>
+            </label>
+            <label>
+              Stage
+              <select
+                disabled={!selected.stage}
+                value={selected.stage?.position ?? ''}
+                onChange={event => {
+                  const stagePosition = Number(event.currentTarget.value)
+                  setView(previous => ({
+                    ...previous,
+                    selection: { dayPosition: selected.day?.position, stagePosition },
+                  }))
+                }}
+              >
+                {!selected.stage && <option value="">Stageなし</option>}
+                {selected.stages.map(stage => <option key={stage.position} value={stage.position}>{stage.name}</option>)}
+              </select>
+            </label>
+          </section>
+        )}
         <div role="status">
           {statusMessage && <p className="public-live-message" data-status={state.status}>{statusMessage}</p>}
         </div>
       </header>
       {timetable && selected && (
         <>
-          {selected.day ? (
-            <section className="public-live-panel public-live-filters" aria-label="表示対象">
-              <label>
-                開催日
-                <select
-                  value={selected.day.position}
-                  onChange={event => {
-                    const dayPosition = Number(event.currentTarget.value)
-                    setView(previous => ({ ...previous, selection: { dayPosition } }))
-                  }}
-                >
-                  {selected.days.map(day => <option key={day.position} value={day.position}>{day.date}</option>)}
-                </select>
-              </label>
-              <label>
-                Stage
-                <select
-                  disabled={!selected.stage}
-                  value={selected.stage?.position ?? ''}
-                  onChange={event => {
-                    const stagePosition = Number(event.currentTarget.value)
-                    setView(previous => ({
-                      ...previous,
-                      selection: { dayPosition: selected.day?.position, stagePosition },
-                    }))
-                  }}
-                >
-                  {!selected.stage && <option value="">Stageなし</option>}
-                  {selected.stages.map(stage => <option key={stage.position} value={stage.position}>{stage.name}</option>)}
-                </select>
-              </label>
-              <p>表示時刻 {timetable.timeZone}</p>
-            </section>
-          ) : <p className="public-live-panel">開催日がありません。</p>}
+          {!selected.day && <p className="public-live-panel">開催日がありません。</p>}
           {selected.stage
             ? <StageProgress stage={selected.stage} timeZone={timetable.timeZone} />
             : selected.day && <p className="public-live-panel">この開催日にStageはありません。</p>}

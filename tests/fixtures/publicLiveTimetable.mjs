@@ -84,7 +84,10 @@ export const createPublicLiveFixture = (publicId = publicLiveFixtureId) => ({
       progressStatus: 'not_started',
       nextEntryPosition: 0,
       nextPerformancePosition: 0,
-      entries: [entry(0, '四季の歌', 780, 800)],
+      entries: [
+        entry(0, '四季の歌', 780, 800),
+        entry(1, 'ポラリス', 800, 820),
+      ],
     }),
     stage(4, 1, 'ホール', {
       progressStatus: 'completed',
@@ -104,6 +107,7 @@ export const createPublicLiveFixture = (publicId = publicLiveFixtureId) => ({
           status: 'in_progress', actualStartedAt: '2026-11-27T03:02:00Z',
         }),
         entry(1, 'スカイライン', 740, 760),
+        entry(2, '星をつなぐ歌声 SingAcrossATimelessSkyWithoutAnySpaces', 760, 780),
       ],
     }),
     stage(6, 0, '休憩中の例', {

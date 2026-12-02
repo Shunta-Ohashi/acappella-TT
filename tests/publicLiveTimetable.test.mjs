@@ -88,20 +88,59 @@ test('開催日・Stage選択はイベント時間帯で初期化し、位置が
   assert.equal(resolvePublicLiveTimetableSelection(timetable, {}, 0).day.position, 0)
 })
 
-test('現在・次の枠・次の出演と日またぎをPublic DTOから表示する', () => {
+test('選択したStageから現在・次の枠・その次の枠を求め、日またぎを表示する', () => {
   const timetable = parsePublicLiveTimetable(createPublicLiveFixture())
-  const [main, empty, waiting, notStarted, completed] = timetable.stages
-  const summary = getPublicLiveTimetableSummary(main)
+  const summaryAt = (dayPosition, stagePosition) => getPublicLiveTimetableSummary(
+    resolvePublicLiveTimetableSelection(timetable, { dayPosition, stagePosition }, 0).stage,
+  )
+  const summary = summaryAt(0, 0)
   assert.equal(summary.current.displayName, '月明かりカルテット')
   assert.equal(summary.next.kind, 'break')
-  assert.equal(summary.nextPerformance.displayName, 'コーラス・ラボ')
-  assert.equal(getPublicLiveTimetableSummary(empty).next, undefined)
-  assert.equal(getPublicLiveTimetableSummary(waiting).current, undefined)
-  assert.equal(getPublicLiveTimetableSummary(notStarted).next.displayName, '四季の歌')
-  assert.equal(getPublicLiveTimetableSummary(completed).next, undefined)
+  assert.equal(summary.following.displayName, 'コーラス・ラボ')
+  assert.equal(summary.nextPerformance, undefined)
+  assert.equal(summaryAt(0, 1).next, undefined)
+  assert.equal(summaryAt(0, 1).following, undefined)
+  assert.equal(summaryAt(0, 5).next.displayName, 'スカイライン')
+  assert.match(summaryAt(0, 5).following.displayName, /^星をつなぐ歌声/)
+  assert.equal(summaryAt(0, 6).current.kind, 'break')
+  assert.equal(summaryAt(0, 6).following, undefined)
+  assert.equal(summaryAt(1, 2).current, undefined)
+  assert.equal(summaryAt(1, 2).next.displayName, '青空アンサンブル')
+  assert.equal(summaryAt(1, 2).following, undefined)
+  assert.equal(summaryAt(1, 3).next.displayName, '四季の歌')
+  assert.equal(summaryAt(1, 3).following.displayName, 'ポラリス')
+  assert.equal(summaryAt(1, 4).next, undefined)
+  assert.equal(summaryAt(1, 4).following, undefined)
   assert.equal(formatPublicLivePlannedMinute(1439), '23:59')
   assert.equal(formatPublicLivePlannedMinute(1445), '翌日 00:05')
   assert.equal(formatPublicLivePlannedMinute(2880), '+2日 00:00')
+})
+
+test('格納順に依存せず未開始の枠を選び、同じ名称の別枠を残す', () => {
+  const fixture = createPublicLiveFixture()
+  const main = fixture.stages[0]
+  const [done, active, rest, performance] = main.entries
+  main.entries = [
+    { ...performance, position: 4 },
+    { ...rest, position: 3 },
+    { ...active, position: 0 },
+    { ...rest, position: 1 },
+    { ...done, position: 2 },
+  ]
+  main.currentEntryPosition = 0
+  main.nextEntryPosition = 1
+  main.nextPerformancePosition = 4
+  main.sections.push({ name: '翌日公演', position: 1, plannedStartTime: '00:05', plannedEndTime: null })
+  const timetable = parsePublicLiveTimetable(fixture)
+  assert.ok(timetable)
+  const stage = timetable.stages[0]
+  const summary = getPublicLiveTimetableSummary(stage)
+  assert.equal(summary.next.position, 1)
+  assert.equal(summary.following.position, 3)
+  assert.equal(summary.following.displayName, summary.next.displayName)
+  assert.equal(summary.nextPerformance.position, 4)
+  assert.deepEqual(summary.entries.map(entry => entry.position), [0, 1, 2, 3, 4])
+  assert.deepEqual(stage.entries.map(entry => entry.position), [4, 3, 0, 1, 2])
 })
 
 const response = (code) => ({ ok: false, error: { code, message: code } })
