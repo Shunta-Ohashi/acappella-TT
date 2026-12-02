@@ -492,6 +492,19 @@ Host・Portへの `Test-NetConnection` はeduroamとmeijoでFalse、スマホの
 - 専用Project `sqrbioyjhxoehbmacujf` で2026-12-02に#18を適用し、履歴・契約を確認した
   結果は[引き継ぎ](handoff.md#テザリング後の18適用結果)に記録しました。
 
+### 専用Vercelのマージ時の配備制御
+
+2026-12-02 JSTの本人確認では、`acappella-tt-live-test` のProductionは `main`、
+Previewは `All unassigned git branches` を追跡します。Ignored Build Stepは
+`Only build pre-production` です。本人が保存と再読み込みを確認したコマンドは
+`if [ "$VERCEL_ENV" == "preview" ]; then exit 1; else exit 0; fi` です。管理画面の
+警告によると、旧Productionは `Automatic` で作成され、現在の設定は次の配備から適用されます。
+本人の画面確認とマージ後の実測は区別します。[引き継ぎ](handoff.md#2026-12-02-jstのマージ前確認)
+
+マージの前後でProductionのDeployment ID・コミット・割当先を照合し、新しいProduction要求が
+ある場合は状態と理由を確認します。固定Previewを使うfeatureブランチを保持し、
+自動削除設定を確認します。本番Live導入は保留です。
+
 ### 合成イベントを使う通し確認
 
 Ownerと未ログインの閲覧側は、

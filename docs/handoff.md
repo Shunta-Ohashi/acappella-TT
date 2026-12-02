@@ -745,6 +745,24 @@
 - この適用記録では合成Eventの作成・進行・公開操作や実機確認を行っていない。
   以前の画面・復旧・失敗の記録は対象版と確認範囲を保持する。
 
+#### 2026-12-02 JSTのマージ前確認
+
+- PR #79の `d60613d945e4fc4fe976dca8cd46e70161d5bab5` に対するCopilot再レビューは
+  前回の3件が解消済み、未解決会話0件、`No open issues`。継承DB権限・トランザクションの
+  ロック・migration適用経路は既存の隔離SQL・競合検証・#18適用記録を人が確認する範囲。
+  Copilotの状態は`COMMENTED`で、人による承認とは区別する。
+- 本人は `acappella-tt-live-test` の管理画面で、ProductionのBranch Trackingが
+  `main`、Previewが `All unassigned git branches` と確認した。Ignored Build Stepを
+  `Automatic` から `Only build pre-production` に変更し、再読み込み後も設定と
+  `if [ "$VERCEL_ENV" == "preview" ]; then exit 1; else exit 0; fi` が保持されることを確認した。
+  警告表示では、現在のProductionは以前の `Automatic` で作成されており、次の配備から
+  現在のProject設定が適用される。以上は本人の画面確認で、設定のAPI取得やビルド取消の実測とは区別する。
+- Codexの比較基準では、Productionの `acappella-tt-live-test.vercel.app` は
+  `dpl_Eook8xStjqhq3WCUb55cUWbHoW5z`（`2aa4d01af9dcccbfeae61b222b4e07dd1b4389e6`）、
+  featureの固定Previewは `dpl_DybqYnEmJ5QkvYDSSsm5f2z4FUYS`（`d60613d`）を指した。
+  マージ後はProductionのDeployment・コミット・割当先、固定Previewとfeatureブランチ、
+  mainのCIを読み取りで比較する。今回版のスマホ実機・Event操作は未確認。本番導入は保留。
+
 ## 9. 新しいチャットでの再開と作業範囲
 
 最初に本書、ユーザー指示、実在するAGENTS.md、対象コード・READMEを読み、ブランチ・HEAD・未コミット差分を確認する。本書自体は未コミットの可能性があるので、保護したうえで再開する。根拠の追加に合わせて本書を更新する。
