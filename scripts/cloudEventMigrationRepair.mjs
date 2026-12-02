@@ -23,6 +23,7 @@ const LATER_MIGRATIONS = {
   liveTimetableFoundation: '20261019154519',
   liveTimetableOperatorUi: '20261021050414',
   liveTimetablePublicViewManagement: '20261127141022',
+  liveTimetablePublicViewExecuteGuard: '20261202060505',
 }
 
 const LATER_MIGRATION_VERSIONS = Object.values(LATER_MIGRATIONS)

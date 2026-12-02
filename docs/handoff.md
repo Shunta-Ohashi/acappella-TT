@@ -82,12 +82,12 @@
 | Live投影・server本人確認 | `src/live/liveTimetableProjection.ts`、`liveTimetableProjectionEndpoint.ts`、`supabase/functions/create-live-timetable/index.ts` |
 | Live DTO／API／source revision | `src/live/liveTimetableRepository.ts`、`liveTimetableSourceRevision.ts`。#16の`*_serialized` RPCがJSON境界のbigint精度を維持 |
 | UI・同期・結果不明 | `src/components/LiveTimetableOperatorPage.tsx`／CSS、`src/live/liveTimetableSync.ts`の`canRunLiveMutation()`、`isLiveOperatorMutationReconciled()`等 |
-| DB定義 | `supabase/migrations/20261019154519_live_timetable_state_foundation.sql`（#15）、`20261021050414_live_timetable_operator_ui.sql`（#16）、`20261127141022_live_timetable_public_view_management.sql`（#17） |
+| DB定義 | `supabase/migrations/20261019154519_live_timetable_state_foundation.sql`（#15）、`20261021050414_live_timetable_operator_ui.sql`（#16）、`20261127141022_live_timetable_public_view_management.sql`（#17）、`20261202060505_live_timetable_public_view_execute_guard.sql`（#18） |
 | Node回帰テスト | `tests/liveTimetableFoundation.test.mjs`、`liveTimetableOperatorUi.test.mjs`、`cloudConfig.test.mjs`、`deploymentConfig.test.mjs`等 |
 | 実通信smoke | `scripts/liveTimetableFoundationHttpRealtimeSmoke.mjs`。API 56121／DB 56122の専用使い捨て環境限定 |
 | DB fixture／catalog | `supabase/tests/live_timetable_state_foundation*.sql`、`cloud_event_migration_history_preflight.sql`、`cloud_event_migration_history_catalog_regression.sql`、`scripts/cloudEventMigrationCatalogRegression.mjs` |
 
-リポジトリには17 migrationが存在する。DBごとの適用状況とは別。通常Cloud V1 gatewayは`load_cloud_events_page_authorized`、`save-cloud-event`、`delete_cloud_event_authorized`を使用する。
+リポジトリの作業版には18 migrationが存在する。DBごとの適用状況とは別。通常Cloud V1 gatewayは`load_cloud_events_page_authorized`、`save-cloud-event`、`delete_cloud_event_authorized`を使用する。
 
 [コード] Nodeは`package.json`で24.x、CIはNode 24／pnpm 10、Denoは2.9.7。CIはNode tests／typecheck／lint／buildと4 Edge FunctionのDeno checkを定義。実PostgreSQL／実HTTP smokeは通常CIに含まれない。`vercel.json`にはViteのbuild設定があるが、Vercel管理画面のProduction Branch・自動配備先をそれだけで断定しない。
 
@@ -674,6 +674,45 @@
   「閲覧公開：非公開」を確認したと報告した。停止操作の正確な時刻とDB保存状態の
   直接確認は未確認。
 - 今回のUI調整と本人のスマホ表示確認は完了。
+
+### 2026-12-02 JSTのPR #79レビュー対応
+
+- 比較基準はGitHubとローカルで一致。baseとmerge-baseは
+  `2aa4d01af9dcccbfeae61b222b4e07dd1b4389e6`、レビュー時のheadは
+  `861e0bf131154e1d6f5e6bd48d6e4ba1dea6ec5a`。コミット済み80ファイルに今回の差分と
+  新規migrationを加えて確認した。
+- Copilotの指摘3件に対応。修正後#17はCOMMIT前に4関数の実効EXECUTEを検査し、
+  適用済みDB用の#18も同じ検査を行う。新規は#16 → 修正後#17 → #18、元の#17適用済みなら
+  #18のみ。ロール所属・既定権限の自動変更、元の#17の再適用、履歴修復は行わない。
+  回帰runnerは開始前とロールバック後の両方で#17の契約フラグがbooleanのtrueであることを
+  要求する。foundation-onlyの判定と、#17未適用の履歴照合は従来どおり。
+- SQLのSHA-256は、専用Hostedで適用済みの元の#17が
+  `1360cc95b17e4d664146dbfb7520805f26e153b53a66e6bad88134016f470af9`、
+  ローカルの修正後#17が `25fd0a07ee585ed0e9f7a565f81bb1851730c792497a2c5f98c0a16ae34d702e`、
+  #18が `3eecada66131d077bfc1be3e9d1039ff4b01b60726a11147d9f0ffa998fe914d`。
+  元の#17はレビュー時のGit blobからバイト列を再照合した。
+- 自己レビューで、オフライン時のLive作成が結果不明となり作成保留を招く経路を修正した。
+  確認ダイアログの前後で接続を確認する。公開表示の45秒期限は、端末時刻を戻しても
+  延びないよう単調時計でも判定する。カタログ検査は旧進行切替のEXECUTEと
+  `publicViewEnabled`を除外する応答契約も検査する。
+- 実SQLは今回作成したネットワークなし・tmpfsのPostgreSQL 17.11コンテナ
+  `actt-pr79-execute-review-db` 内で実行。空のDBに#1〜#16を適用し、
+  新規経路と元の#17適用済み経路の両方で#18の成功を確認した。
+  合成の既定EXECUTEを継承する条件では修正後#17が`42501`で失敗し、新規3関数が存在せず
+  旧進行切替の関数定義・ACLが不変と確認。元の#17を適用した同条件でも#18が`42501`で
+  拒否し、検査前後でカタログは一致した。
+- 公開管理の実SQL fixtureと、既存のカタログ回帰runnerの137ケースが成功した。
+  runnerは`psql`の起動先だけを隔離コンテナのUnixソケットに置き換えた。
+  模擬履歴で#16段階と#18適用後のpreflightを照合し、差異0件。
+  完全ID `4d7cb6d30c67229e57a4bf10e6b3a82c755b422b55627c664bb026832f60b161`
+  の専用コンテナを正常停止して削除した。既存dbtestや保持中のvolumeは使用していない。
+- Node 2,060件、型検査、lint、build、Deno 4件が成功。合成OwnerのローカルChromeで
+  オフライン時と確認ダイアログ中の切断時はLive作成送信0件、再接続後は1件だった。
+  端末時刻を戻しても公開表示を期限で隠すことは自動テストで確認した。
+- 次回は変更を確認してから、対象環境の履歴と適用候補を照合する。
+  [実効EXECUTE検査追加後の適用経路](live-tt-deployment.md#実効execute検査追加後の適用経路)
+  を参照。今回版のHosted・実機、CLIの履歴記録経路は未検証。従来のHosted smoke、
+  スマホ報告、復旧判定、失敗履歴、本番導入保留は各記録どおり。
 
 ## 9. 新しいチャットでの再開と作業範囲
 

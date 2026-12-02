@@ -2,8 +2,9 @@
 
 この文書は`20261021050414_live_timetable_operator_ui.sql`と、認証済み運営者向け
 `#live=<Event ID>`画面の契約を記録します。通常Appは引き続きCloud Snapshot V1を使用し、
-Cloud V2 backfill / cutover、匿名観客向け画面、Live DTOのlocalStorage保存は行いません。
-Ownerの閲覧公開管理は後段の [#17の閲覧公開管理](#17の閲覧公開管理) に追記しています。
+Cloud V2 backfill / cutoverやLive DTOのlocalStorage保存は行いません。
+Ownerの閲覧公開管理は後段の [#17の閲覧公開管理](#17の閲覧公開管理) を参照してください。
+ログイン不要の公開画面の契約は[公開リンクの閲覧画面](./live-tt-state-foundation.md#公開リンクの閲覧画面)に記録しています。
 
 ## データ・認可境界
 
@@ -20,8 +21,8 @@ Ownerの閲覧公開管理は後段の [#17の閲覧公開管理](#17の閲覧�
 - owner向け候補RPCは現在のeditor/viewerの`userId`と`displayName`だけを返し、emailや
   Auth metadataを返しません。候補取得に失敗した場合は古い候補を割当に使わず、ownerが
   「担当候補を再取得」で復旧します。scope変更後や後発requestより古い候補応答は破棄します。
-- `is_published`は運営上のLive進行有効化です。匿名公開は別の
-  `public_view_enabled`も必要で、このUIからは有効化できません。
+- `is_published`は運営上のLive進行有効化です。匿名公開には
+  `public_view_enabled`も必要で、Ownerがこの画面で明示的に開始します。
 
 ## CASと不明なmutation結果
 
@@ -58,7 +59,7 @@ Supabase RealtimeのRLS認可は接続時JWTと認可cacheの影響を受けま�
 ## 適用と使い捨てDB検証
 
 既に15番目まで適用済みの共有・production DBで、この未公開migrationファイルを手動実行
-しません。PR merge前は新しい使い捨てPostgreSQL 17へ全16 migrationをfresh適用します。
+しません。PR merge前は新しい使い捨てPostgreSQL 17へ全migrationをfresh適用します。
 preflightはmigration historyに16番目がなければ`workspace_members`の従来3列、存在すれば
 `authorization_epoch`を含む4列を要求し、historyとcatalogの食い違いを拒否します。
 内部Stage DTO builderと旧authenticated read helperは、`PUBLIC` / `anon` /
@@ -78,7 +79,8 @@ node scripts/cloudEventMigrationCatalogRegression.mjs `
   --confirm-disposable
 ```
 
-Auth / HTTP / Realtime smokeはAPI 56121・DB 56122に固定された新規環境だけで実行します。
+以下の#16時点のAuth / HTTP / Realtime smokeはAPI 56121・DB 56122に固定された、
+#16までを適用した専用環境用です。現行の全migration向けSQL検査と対象を分けます。
 既存環境・Hostedへ向けず、JWT検証を無効化しません。
 
 ```powershell

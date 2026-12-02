@@ -3210,7 +3210,7 @@ later_schema as (
       )
   ) || jsonb_build_object(
     'liveTimetablePublicViewManagementContract',
-      (select count(*) = 3 and bool_and(
+      (select count(*) = 4 and bool_and(
           proc.prosecdef and proc.provolatile = 'v'
           and proc.prorettype = 'jsonb'::regtype
           and coalesce(array_to_string(proc.proconfig, ',') in ('search_path=""', 'search_path='), false)
@@ -3221,6 +3221,7 @@ later_schema as (
         from (values
           ('public.load_live_timetable_authorized_with_public_view(uuid)', true),
           ('public.set_live_timetable_public_view(uuid,text,boolean)', true),
+          ('public.set_live_timetable_publication(uuid,text,boolean)', true),
           ('public.update_live_timetable_visibility(uuid,text,boolean,boolean)', false)
         ) as expected(signature, signed_in)
         join pg_catalog.pg_proc as proc
@@ -3229,7 +3230,14 @@ later_schema as (
         cross join anon_role
         cross join service_role
       )
-      and coalesce((select lower(proc.prosrc) like '%update_live_timetable_visibility%publicviewenabled%'
+      and coalesce((select regexp_replace(proc.prosrc, '\s+', '', 'g') =
+          regexp_replace($legacy_publication$
+            begin
+              return public.update_live_timetable_visibility(
+                p_live_id, p_expected_management_revision, p_published, null
+              ) - 'publicViewEnabled';
+            end;
+          $legacy_publication$, '\s+', '', 'g')
         from pg_catalog.pg_proc as proc
         where proc.oid = to_regprocedure('public.set_live_timetable_publication(uuid,text,boolean)')), false)
   ) as value

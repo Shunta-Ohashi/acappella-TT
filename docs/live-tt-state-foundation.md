@@ -170,7 +170,7 @@ ownerへの同一UPDATEのpositive deliveryを確認した場合だけ認可証�
 
 ## 使い捨てPostgreSQL検証
 
-既存DBをresetせず、新規のSupabase互換PostgreSQL 17へ全16 migrationをfresh適用します。
+既存DBをresetせず、新規のSupabase互換PostgreSQL 17へ全migrationをfresh適用します。
 接続先、port、database名を目視確認し、共有・staging・productionには実行しません。
 
 ```powershell

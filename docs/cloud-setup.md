@@ -28,6 +28,8 @@ Supabase Dashboardでprojectを作成します。frontendへ設定するのはPr
 14. `20261015100000_cloud_v2_atomic_cutover.sql`
 15. `20261019154519_live_timetable_state_foundation.sql`
 16. `20261021050414_live_timetable_operator_ui.sql`
+17. `20261127141022_live_timetable_public_view_management.sql`
+18. `20261202060505_live_timetable_public_view_execute_guard.sql`
 
 15番目はCloud Event Snapshot V1とは独立したLive TT状態table、認可RPC、
 Stage単位CAS、公開read契約、Realtime通知対象のStage metadataだけを追加します。
@@ -43,6 +45,17 @@ Snapshot V1保存・hydrate、Workspace status、Live投影、進行状態を自
 default privilegeなどから`authenticated`へ継承される環境では、16番目のtransactionを
 fail closedでrollbackします。共有role membershipをmigrationが自動変更することはありません。
 運営画面と同期契約は[Live TT operator UI](./live-tt-operator-ui.md)を参照してください。
+
+17番目はOwnerの閲覧公開管理を追加します。更新後のfrontendは認可read
+`load_live_timetable_authorized_with_public_view(uuid)` を呼ぶため、
+新規環境では#16 → 修正後#17 → #18の順に適用し、RPCと実効権限を確認してから配備します。
+修正後#17は直接・継承経由のEXECUTEを同じトランザクションのCOMMIT前に確認し、
+想定外ならRPCの作成・差し替えもロールバックします。
+
+元の#17を適用済みのDBでは#18で同じ契約を再検査します。適用前に履歴とcatalogを
+照合し、元の#17の再適用や履歴修復は行いません。#18はロール所属・既定権限・
+関数の定義を変更しません。失敗時は配備を止め、権限の付与経路を確認します。
+[専用環境での適用経路](./live-tt-deployment.md#実効execute検査追加後の適用経路)を参照してください。
 
 8番目の`20261008170000_cloud_event_workspace_generation.sql`は、
 Workspaceごとの単調増加generationと変更triggerを追加し、
@@ -327,7 +340,7 @@ supabase functions serve save-cloud-event
 
 `...150000`はRPC作成・直接REVOKE・`service_role`へのGRANT後に、save RPCが`SECURITY DEFINER`であり、`service_role`だけが実効EXECUTEを持ち、`PUBLIC` / `anon` / `authenticated`が実行できないことを検査します。`...160000`もfinal cutover前に同じbackend-only EXECUTE contractを再検査し、さらにtable/columnへのdirect GRANTをREVOKEした後、`anon`と`authenticated`に継承経由の実効INSERT/UPDATE権限が残っていないことを検査します。`...160000`の全REVOKEと両guardは1つの明示transactionに含まれ、いずれかのguardが失敗した場合はtable/column権限変更もrollbackされ、migration historyへversionは記録されません。残存権限があればoperatorがinherited EXECUTE/WRITE GRANT、role membership、custom role、function default privilegesを修正してから同じmigrationを再実行してください。migrationは共有role membershipを自動変更しません。正常適用を確認するまで`...170000`や本番公開へ進まないでください。
 
-全16 migrationは、Supabase CLIがstatementごとに実行する環境でも部分適用を残さないよう、各file全体を1組の明示的な`BEGIN` / `COMMIT`で囲んでいます。後続statementやprivilege guardが失敗した場合、そのfile内のDDL・DML・ACL変更はまとめてrollbackされます。これはPostgreSQL schema transactionの保証であり、CLIによるmigration historyの記録処理そのものと同一の保証ではありません。失敗時はcatalogと`supabase_migrations.schema_migrations`の両方を確認し、対象versionが未記録であることを確認してから原因を解消して再実行してください。fresh適用は、共有・production DBではなく新しい使い捨てのSupabase互換DBだけを指定して、全migration chainを`supabase db push --db-url $env:ACAPPELLA_TT_DISPOSABLE_DATABASE_URL`で確認してください。既にmigration historyへ対象versionが記録されたDBではファイル編集による再実行は起きないため、正常適用済み環境へ手動で再適用しません。
+全migrationは、Supabase CLIがstatementごとに実行する環境でも部分適用を残さないよう、各file全体を1組の明示的な`BEGIN` / `COMMIT`で囲んでいます。後続statementやprivilege guardが失敗した場合、そのfile内のDDL・DML・ACL変更はまとめてrollbackされます。これはPostgreSQL schema transactionの保証であり、CLIによるmigration historyの記録処理そのものと同一の保証ではありません。失敗時はcatalogと`supabase_migrations.schema_migrations`の両方を確認し、対象versionが未記録であることを確認してから原因を解消して再実行してください。fresh適用は、共有・production DBではなく新しい使い捨てのSupabase互換DBだけを指定して、全migration chainを`supabase db push --db-url $env:ACAPPELLA_TT_DISPOSABLE_DATABASE_URL`で確認してください。既にmigration historyへ対象versionが記録されたDBではファイル編集による再実行は起きないため、正常適用済み環境へ手動で再適用しません。
 
 ### Workspace Master mutation Function（段階2）
 
@@ -423,7 +436,7 @@ deno check --frozen `
 supabase functions serve save-cloud-event-v2
 ```
 
-実HTTP smokeは、全16 migrationをfresh適用した新しいloopback専用環境だけで行います。
+実HTTP smokeは、全migrationをfresh適用した新しいloopback専用環境だけで行います。
 既存検証・共有・production DBを再利用しません。別terminalから実Auth userでsign-inして
 得たJWTをAuthorization headerへ設定し、ready fixtureの正しいSnapshot V2をPOSTします。
 owner/editor成功、viewer/outsider/JWT不正拒否、legacy/conflict拒否、create/update CAS、
@@ -459,7 +472,7 @@ supabase start
 $env:ACAPPELLA_TT_EVENT_V2_SMOKE_DATABASE_URL = `
   'postgresql://postgres:postgres@127.0.0.1:55722/postgres'
 
-# fresh環境へrepositoryの全16 migrationを適用する。既存DBには指定しない。
+# fresh環境へrepositoryの全migrationを適用する。既存DBには指定しない。
 supabase db push `
   --db-url $env:ACAPPELLA_TT_EVENT_V2_SMOKE_DATABASE_URL
 ```

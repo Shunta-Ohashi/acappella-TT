@@ -208,6 +208,16 @@ const scenarios = [
     !result.laterSchema.liveTimetableOperatorUiContract],
   ['live_timetable_operator_stage_builder_inherited_execute', result =>
     !result.laterSchema.liveTimetableOperatorUiContract],
+  ['live_timetable_public_view_read_missing', result =>
+    result.laterSchema.liveTimetablePublicViewManagementContract === false],
+  ['live_timetable_public_view_authenticated_execute_missing', result =>
+    result.laterSchema.liveTimetablePublicViewManagementContract === false],
+  ['live_timetable_public_view_helper_inherited_execute', result =>
+    result.laterSchema.liveTimetablePublicViewManagementContract === false],
+  ['live_timetable_public_view_progress_service_role_execute', result =>
+    result.laterSchema.liveTimetablePublicViewManagementContract === false],
+  ['live_timetable_public_view_progress_response_broadened', result =>
+    result.laterSchema.liveTimetablePublicViewManagementContract === false],
   ['profiles_missing', result => !result.authWorkspaceChecks.profilesColumns],
   ['profiles_column_missing', result => !result.authWorkspaceChecks.profilesColumns],
   ['profiles_column_type', result => !result.authWorkspaceChecks.profilesColumns],
@@ -267,7 +277,8 @@ export const hasSafeLiveTimetableFoundationBaseline = baseline =>
 
 export const hasSafeLiveTimetableBaseline = baseline =>
   hasSafeLiveTimetableFoundationBaseline(baseline) &&
-  baseline?.laterSchema?.liveTimetableOperatorUiContract === true
+  baseline?.laterSchema?.liveTimetableOperatorUiContract === true &&
+  baseline?.laterSchema?.liveTimetablePublicViewManagementContract === true
 
 const main = async () => {
   let args

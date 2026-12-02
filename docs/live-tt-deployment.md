@@ -86,12 +86,12 @@ supabase login
 supabase link --project-ref '<PROJECT_REF>'
 supabase migration list --linked
 supabase db push --linked --dry-run
-# dry-runがrepositoryの全16 migrationをversion順に提示することを目視確認する
+# dry-runがrepositoryの全migrationをversion順に提示することを目視確認する
 supabase db push --linked
 supabase migration list --linked
 ```
 
-適用後はremote側に16 versionが順番どおり存在し、未適用・未知versionがないことを確認
+適用後はremote側に全versionが順番どおり存在し、未適用・未知versionがないことを確認
 します。migrationが失敗した場合は公開へ進まず、schema catalogと
 `supabase_migrations.schema_migrations`を確認します。既存migrationを手動再実行したり、
 履歴だけを成功扱いにしたりしません。履歴不一致の調査方法は
@@ -436,6 +436,9 @@ Host・Portへの `Test-NetConnection` はeduroamとmeijoでFalse、スマホの
 
 ### 再開後の適用順
 
+以下は元の#17を初めて適用したときの手順です。現在の候補には後段の
+[実効EXECUTE検査追加後の適用経路](#実効execute検査追加後の適用経路)を使います。
+
 1. 対象Project、候補コードの版、現在のmigration履歴とcatalogを照合します。依存順は
    `20261019154519_live_timetable_state_foundation.sql`（#15）、
    `20261021050414_live_timetable_operator_ui.sql`（#16）、
@@ -472,6 +475,20 @@ Host・Portへの `Test-NetConnection` はeduroamとmeijoでFalse、スマホの
   `sqrbioyjhxoehbmacujf.supabase.co` の `load_live_timetable_public` に届きHTTP 200、
   画面は「公開中のLive TTが見つかりません。」と表示しました。本人のMagic Linkログイン、
   公開済み合成Eventを使ったスマホの通し確認は未実施です。
+
+### 実効EXECUTE検査追加後の適用経路
+
+- 新規環境はversion順に#16 → 修正後#17 → `20261202060505_live_timetable_public_view_execute_guard.sql`
+  （#18）を適用します。修正後#17はCOMMIT前に、認可read・公開切替・進行切替RPCが
+  `authenticated`だけに許可され、内部helperが呼出ロールに非公開であることを検査します。
+  `PUBLIC`へのEXECUTEと継承による想定外EXECUTEも拒否します。
+- 2026-12-02の記録では専用Projectに元の#17まで適用済みです。次回適用時は、履歴と
+  catalogを読み取り確認し、dry-runの候補が#18の1件であることを確認します。
+  #18は同じ実効権限を再検査します。元の#17のSQL・SHA-256・適用履歴は当時の記録に
+  保持し、再適用や履歴修復は行いません。
+- 検査が失敗した場合は配備を止めます。ロール所属や既定権限はmigrationが自動変更せず、
+  失敗時は該当関数・ロールの付与経路と履歴を確認します。#18成功とRPC契約を確認してから
+  更新後のfrontendを配備します。
 
 ### 合成イベントを使う通し確認
 

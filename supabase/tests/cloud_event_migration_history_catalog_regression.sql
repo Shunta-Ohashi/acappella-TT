@@ -42,7 +42,8 @@ begin
     'live_timetable_authenticated_inherited_column_update',
     'live_timetable_authenticated_inherited_backend_execute',
     'live_timetable_serialized_backend_authenticated_inherited_execute',
-    'live_timetable_operator_stage_builder_inherited_execute'
+    'live_timetable_operator_stage_builder_inherited_execute',
+    'live_timetable_public_view_helper_inherited_execute'
   ) then
     if exists (
       select 1 from pg_catalog.pg_roles
@@ -141,6 +142,11 @@ begin
       when scenario = 'live_timetable_operator_stage_builder_inherited_execute' then
         execute format(
           'grant execute on function public.build_live_timetable_stages_json(uuid,uuid,text,boolean) to %I',
+          inherited_role_name
+        );
+      when scenario = 'live_timetable_public_view_helper_inherited_execute' then
+        execute format(
+          'grant execute on function public.update_live_timetable_visibility(uuid,text,boolean,boolean) to %I',
           inherited_role_name
         );
     end case;
@@ -603,6 +609,24 @@ begin
       grant execute on function
         public.build_live_timetable_stages_json(uuid, uuid, text, boolean)
         to authenticated;
+    when 'live_timetable_public_view_read_missing' then
+      drop function public.load_live_timetable_authorized_with_public_view(uuid);
+    when 'live_timetable_public_view_authenticated_execute_missing' then
+      revoke execute on function
+        public.set_live_timetable_public_view(uuid, text, boolean)
+        from authenticated;
+    when 'live_timetable_public_view_progress_service_role_execute' then
+      grant execute on function
+        public.set_live_timetable_publication(uuid, text, boolean)
+        to service_role;
+    when 'live_timetable_public_view_progress_response_broadened' then
+      execute replace(
+        pg_catalog.pg_get_functiondef(
+          'public.set_live_timetable_publication(uuid,text,boolean)'::regprocedure
+        ),
+        $removed$ - 'publicViewEnabled'$removed$,
+        $added$ || pg_catalog.jsonb_build_object('publicViewEnabled', true)$added$
+      );
     when 'profiles_missing' then
       alter table public.profiles rename to catalog_regression_profiles;
     when 'profiles_column_missing' then

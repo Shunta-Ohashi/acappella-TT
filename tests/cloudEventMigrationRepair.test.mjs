@@ -34,6 +34,7 @@ const LATER_VERSIONS = {
   liveTimetableFoundation: '20261019154519',
   liveTimetableOperatorUi: '20261021050414',
   liveTimetablePublicViewManagement: '20261127141022',
+  liveTimetablePublicViewExecuteGuard: '20261202060505',
 }
 
 const createInspection = ({
@@ -473,12 +474,23 @@ test('Live閲覧公開管理の履歴とcatalogの不一致を拒否する', () 
   applied.laterSchema.liveTimetablePublicViewManagementContract = false
   assert.match(analyzeCloudEventMigrationInspection(applied).mismatches.join('\n'),
     /liveTimetablePublicViewManagementContract\/history/)
+  const beforeGuard = versions.slice(0, versions.indexOf(LATER_VERSIONS.liveTimetablePublicViewExecuteGuard))
+  assert.equal(analyzeCloudEventMigrationInspection(createInspection({
+    versions: beforeGuard,
+  })).kind, 'new-only')
   const previous = createInspection({
-    versions: versions.filter(version => version !== LATER_VERSIONS.liveTimetablePublicViewManagement),
+    versions: versions.slice(0, versions.indexOf(LATER_VERSIONS.liveTimetablePublicViewManagement)),
   })
   assert.equal(analyzeCloudEventMigrationInspection(previous).kind, 'new-only')
   previous.laterSchema.liveTimetablePublicViewManagementContract = true
   assert.equal(analyzeCloudEventMigrationInspection(previous).kind, 'unknown')
+  const orphanGuard = createInspection({
+    versions: versions.filter(version => version !== LATER_VERSIONS.liveTimetablePublicViewManagement),
+  })
+  const orphanGuardResult = analyzeCloudEventMigrationInspection(orphanGuard)
+  assert.equal(orphanGuardResult.kind, 'unknown')
+  assert.match(orphanGuardResult.mismatches.join('\n'),
+    /later migration history is not a prefix at version 20261202060505/)
 })
 
 test('Cloud Eventのbrowser/PUBLIC実効table・column権限とcatalog不明を個別に拒否する', () => {
@@ -1451,6 +1463,11 @@ test('履歴移行成果物はread-only preflight・明示CLI repair・fixture�
     'live_timetable_operator_stage_builder_inherited_execute',
     'live_timetable_serialized_source_authenticated_execute',
     'live_timetable_serialized_backend_authenticated_inherited_execute',
+    'live_timetable_public_view_read_missing',
+    'live_timetable_public_view_authenticated_execute_missing',
+    'live_timetable_public_view_helper_inherited_execute',
+    'live_timetable_public_view_progress_service_role_execute',
+    'live_timetable_public_view_progress_response_broadened',
   ]) {
     assert.match(catalogRegressionSql, new RegExp(`'${scenario}'`), scenario)
     assert.match(catalogRegressionRunner, new RegExp(`'${scenario}'`), scenario)
@@ -1459,7 +1476,7 @@ test('履歴移行成果物はread-only preflight・明示CLI repair・fixture�
     catalogRegressionRunner.indexOf('const scenarios = ['),
     catalogRegressionRunner.indexOf('const parseArguments ='),
   )
-  assert.equal([...scenarioRegistry.matchAll(/^\s*\['[^']+'/gmu)].length, 131)
+  assert.equal([...scenarioRegistry.matchAll(/^\s*\['[^']+'/gmu)].length, 136)
   assert.match(catalogRegressionRunner,
     /JSON\.stringify\(\{ ok: true, scenarios: scenarios\.length \+ 1 \}\)/)
   for (const removedScenario of [
@@ -1545,14 +1562,29 @@ test('履歴移行成果物はread-only preflight・明示CLI repair・fixture�
     laterSchema: {
       liveTimetableFoundationContract: true,
       liveTimetableOperatorUiContract: true,
+      liveTimetablePublicViewManagementContract: true,
     },
   }), true)
   assert.equal(hasSafeLiveTimetableBaseline({
     laterSchema: {
       liveTimetableFoundationContract: true,
       liveTimetableOperatorUiContract: false,
+      liveTimetablePublicViewManagementContract: true,
     },
   }), false)
+  const operatorUiBaseline = {
+    liveTimetableFoundationContract: true,
+    liveTimetableOperatorUiContract: true,
+  }
+  assert.equal(hasSafeLiveTimetableBaseline({ laterSchema: operatorUiBaseline }), false)
+  for (const invalidContract of [false, null, 'true', 1, {}]) {
+    const laterSchema = {
+      ...operatorUiBaseline,
+      liveTimetablePublicViewManagementContract: invalidContract,
+    }
+    assert.equal(hasSafeLiveTimetableBaseline({ laterSchema }), false, String(invalidContract))
+    assert.equal(hasSafeLiveTimetableFoundationBaseline({ laterSchema }), true)
+  }
   assert.equal(hasSafeLiveTimetableBaseline({
     laterSchema: { liveTimetableFoundationContract: true },
   }), false)
@@ -1569,7 +1601,7 @@ test('履歴移行成果物はread-only preflight・明示CLI repair・fixture�
   assert.match(guide, /where version = '20261008130000'/i)
   assert.match(guide, /where version = '20261008160000'/i)
   assert.match(guide, /ports `54322`, `54422`,\s+`54522`, or `54622`/i)
-  assert.match(guide, /All sixteen repository migrations have one explicit `BEGIN` \/ `COMMIT` boundary/i)
+  assert.match(guide, /All eighteen repository migrations have one explicit `BEGIN` \/ `COMMIT` boundary/i)
   assert.match(guide,
     /migration-history write is a separate runner responsibility[\s\S]*PostgreSQL catalog[\s\S]*supabase_migrations\.schema_migrations/i)
   const fullTransactionExercise = guide.slice(

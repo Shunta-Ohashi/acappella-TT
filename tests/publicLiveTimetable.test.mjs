@@ -262,6 +262,27 @@ test('非表示でタイマーが実行されなくても復帰時に期限を�
   assert.equal(run.reads.length, 3)
 })
 
+test('端末時刻が戻っても最後の取得から45秒で公開内容を消す', async t => {
+  let monotonicTime = 100
+  t.mock.method(performance, 'now', () => monotonicTime)
+  const run = setupSync(t)
+  run.sync.setAvailability(true, true)
+  await flush()
+  await run.settle(success)
+  const received = run.state.lastFetchedAt
+  run.sync.setAvailability(false, false)
+  t.mock.timers.setTime(received - 60_000)
+
+  monotonicTime += 44_999
+  run.sync.setAvailability(true, false)
+  assert.equal(run.state.timetable, success.value)
+
+  monotonicTime += 1
+  run.sync.setAvailability(true, false)
+  assert.equal(run.state.timetable, undefined)
+  assert.equal(run.state.lastFetchedAt, received)
+})
+
 test('不正な応答は即時に破棄し、10秒で中断した応答や終了後の応答を無視する', async t => {
   const run = setupSync(t)
   run.sync.setAvailability(true, true)

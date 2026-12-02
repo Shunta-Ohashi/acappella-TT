@@ -29,6 +29,7 @@ They create rows in `auth.users` and require an administrator connection.
    - `20261019154519_live_timetable_state_foundation.sql`
    - `20261021050414_live_timetable_operator_ui.sql`
    - `20261127141022_live_timetable_public_view_management.sql`
+   - `20261202060505_live_timetable_public_view_execute_guard.sql`
 
    These names are ordered both by their migration version prefixes and by
    ordinary filename sorting; do not infer that every external migration tool
@@ -44,7 +45,7 @@ Use a new PostgreSQL 17 container with Supabase Auth relations and roles,
 `supabase_realtime`, and server-side `dblink`. The Owner test only needs SQL.
 It can use a networkless container, a temporary data mount, and Unix socket
 `/var/run/postgresql` to database `postgres`. Apply #01 through #16, run
-`live_timetable_public_view_management_setup.sql`, apply #17, and run
+`live_timetable_public_view_management_setup.sql`, apply #17 then #18, and run
 `live_timetable_public_view_management.sql` in that order. The setup inserts
 one synthetic event with a #16-era inactive progress flag and retained opt-in.
 Both scripts require the dedicated disposable database since they commit
@@ -68,6 +69,22 @@ before the winning transaction commits. The emitted JSON uses synthetic data
 and can be passed through the existing TypeScript parsers to verify the legacy
 responses. The archived #16 HTTP/Realtime smoke procedure below keeps its
 original baseline.
+
+For the pre-commit EXECUTE guard, compare the current #17 → #18 path with the
+original #17 from review commit `861e0bf` → #18 in separate disposable databases.
+In a third disposable database at #16, grant a synthetic role default EXECUTE
+on newly created public functions and let `authenticated` inherit that role.
+Apply the current #17 with `ON_ERROR_STOP=1` and expect `42501`. In a new session,
+verify that the three new functions are absent and the old progression RPC
+definition and ACL match the baseline. Applying the original #17 in this
+isolated fixture leaves inherited EXECUTE on the internal helper. #18 must
+reject the discrepancy with `42501` and preserve the catalog. Drop the
+disposable environment after the check.
+
+The catalog regression runner also checks for a missing RPC, missing required
+EXECUTE, unexpected inherited or direct EXECUTE, and a changed response shape
+for the legacy progression RPC. Each mutation is rolled back before the clean
+baseline is checked again.
 
 ## Test role conventions
 

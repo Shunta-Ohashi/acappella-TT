@@ -219,7 +219,7 @@ GRANTs, unsafe role memberships or custom roles, and unsafe function default
 privileges, then rerun the migration; migrations do not alter shared custom
 roles automatically.
 
-All sixteen repository migrations have one explicit `BEGIN` / `COMMIT` boundary.
+All eighteen repository migrations have one explicit `BEGIN` / `COMMIT` boundary.
 A failure rolls back the DDL, DML, and ACL changes made by that migration. The
 Supabase CLI migration-history write is a separate runner responsibility, so a
 failed run must still be checked in both the PostgreSQL catalog and
@@ -489,6 +489,10 @@ version as applied. This temporary file is needed only to manufacture an
    - `20261013110000_cloud_event_v2_persistence_foundation.sql`
    - `20261014100000_cloud_v2_cutover_inspection.sql`
    - `20261015100000_cloud_v2_atomic_cutover.sql`
+   - `20261019154519_live_timetable_state_foundation.sql`
+   - `20261021050414_live_timetable_operator_ui.sql`
+   - `20261127141022_live_timetable_public_view_management.sql`
+   - `20261202060505_live_timetable_public_view_execute_guard.sql`
 
 The temporary old migration is exclusively an artificial disposable-exercise
 fixture. Never create it during production or staging repair, never commit or

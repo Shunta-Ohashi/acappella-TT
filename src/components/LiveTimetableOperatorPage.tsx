@@ -865,9 +865,19 @@ function LiveTimetableOperatorWorkspace({
   const createProjection = async () => {
     if (!savedEvent || cloud.membership.role !== 'owner' ||
       mutationPendingRef.current || creationOutcomeUnknownRef.current) return
+    const checkConnection = () => {
+      if (navigator.onLine) return true
+      setFeedback({
+        kind: 'error',
+        message: 'オフラインです。接続が戻ってからLive TTを作成してください。',
+      })
+      return false
+    }
+    if (!checkConnection()) return
     if (!window.confirm(
       'Cloudへ保存済みのTTからLive TTを作成します。\n未保存の変更は反映されません。\n\n作成しますか？',
     )) return
+    if (!checkConnection()) return
     const capturedScope = activeScopeKeyRef.current
     const operationId = ++mutationOperationSequenceRef.current
     mutationPendingOwnerRef.current = operationId

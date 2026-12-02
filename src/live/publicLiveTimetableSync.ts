@@ -38,6 +38,7 @@ export const createPublicLiveTimetableSync = ({
   let activeRead: AbortController | undefined
   let pollTimer: ReturnType<typeof setTimeout> | undefined
   let expirationTimer: ReturnType<typeof setTimeout> | undefined
+  let monotonicExpiration: number | undefined
 
   const update = (changes: Partial<PublicLiveTimetableState>) => {
     state = { ...state, ...changes }
@@ -59,8 +60,14 @@ export const createPublicLiveTimetableSync = ({
   const expireTimetable = () => {
     clearTimeout(expirationTimer)
     expirationTimer = undefined
-    if (!state.timetable || state.lastFetchedAt === undefined) return
-    const remaining = state.lastFetchedAt + LIVE_STATE_MAX_AGE_MS - Date.now()
+    if (!state.timetable || state.lastFetchedAt === undefined ||
+      monotonicExpiration === undefined) return
+    // The monotonic clock prevents a wall-clock rollback from extending stale
+    // content. Keep the wall-clock check for tabs suspended during system sleep.
+    const remaining = Math.min(
+      monotonicExpiration - performance.now(),
+      state.lastFetchedAt + LIVE_STATE_MAX_AGE_MS - Date.now(),
+    )
     if (remaining <= 0) {
       update({ timetable: undefined })
     } else {
@@ -91,6 +98,7 @@ export const createPublicLiveTimetableSync = ({
     if (result?.ok) {
       failures = 0
       pollingPaused = false
+      monotonicExpiration = performance.now() + LIVE_STATE_MAX_AGE_MS
       update({
         status: 'ready',
         timetable: result.value,
