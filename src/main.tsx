@@ -6,11 +6,15 @@ import { isTimetablePreShareHash } from './share/timetablePreShareRouting.ts'
 import {
   createLocalAppReturnUrl,
   resolveLiveTimetableHash,
+  resolvePublicLiveTimetableRoute,
 } from './live/liveTimetableRouting.ts'
 import './index.css'
 
 const root = createRoot(document.getElementById('root')!)
 const startupMode = resolveAppStartupMode({
+  isPublicLive: resolvePublicLiveTimetableRoute(
+    window.location.search, window.location.hash,
+  ) !== undefined,
   isShare: isTimetablePreShareHash(window.location.hash),
   cloudStatus: cloudConfig.status,
 })
@@ -25,7 +29,15 @@ const renderAppStartupError = () => {
   )
 }
 
-if (startupMode === 'local' && requestedLiveRoute) {
+if (startupMode === 'public-live') {
+  void import('./components/PublicLiveTimetablePage.tsx').then(({ PublicLiveTimetablePage }) => {
+    root.render(
+      <StrictMode>
+        <PublicLiveTimetablePage config={cloudConfig} />
+      </StrictMode>,
+    )
+  }).catch(renderAppStartupError)
+} else if (startupMode === 'local' && requestedLiveRoute) {
   root.render(
     <main role="alert">
       <h1>Live TTはCloudモード専用です</h1>

@@ -7,10 +7,10 @@ foundation単体では、認証済み運営者向け画面やRealtime同期UIを
 いけません。
 
 PR #79では、認証済み運営者向けLive TT画面、Realtime購読、認可付きreadによる状態取得、
-通信障害時の再取得・bounded retryを実装しています。一方、サークル員向けのログイン不要な
-閲覧専用UI、一般向け公開UIは未実装で、実機・学内Wi-Fiでの運用検証は未実施です。
-Hosted環境でのAuth / HTTP / Realtimeの限定的な検証結果と、UI・同期の詳細な契約は
-[Live TT operator UI](./live-tt-operator-ui.md)を参照してください。
+通信障害時の再取得・bounded retryを実装しています。Hosted環境でのAuth / HTTP / Realtimeと
+実機の確認範囲は [Live TT operator UI](./live-tt-operator-ui.md) を参照してください。
+サークル員向けのログイン不要な閲覧専用UIは、閲覧側の実装を
+[公開リンクの閲覧画面](#公開リンクの閲覧画面) に記録しています。
 
 `20261021050414_live_timetable_operator_ui.sql`適用後は、viewerもownerから明示割当を
 受けたStageを操作できます。割当時の`granted_role`と現在のWorkspace roleが一致する
@@ -101,7 +101,7 @@ Section・予定時刻等の投影本文を通知へ含めません。`authentic
 現在のWorkspace memberに限定します。通知は再取得のきっかけにすぎず、payloadを正式状態
 として適用しません。anon公開画面へPostgres Changesの購読権限は与えません。PR #79の
 認証済み運営者向け画面は、通知後に認可付きread RPCを再取得し、切断中はbounded polling、
-再接続時は即時再取得を行います。一般向け公開UIの同期処理は未実装です。
+再接続時は即時再取得を行います。公開画面は公開readのpollingで同期します。
 Broadcast/Presenceは使用しません。
 
 固定依存`@supabase/supabase-js@2.117.2`での検証購読は、`postgres_changes`の`select`へ
@@ -199,10 +199,72 @@ read-only preflightがfail closedになり、rollback後のbaselineが復帰す�
 実DBで未実行の間は、SQL fixtureの存在やNode静的テストだけをPostgreSQLでの成功証拠として
 扱いません。
 
+## 公開リンクの閲覧画面
+
+`/?view=live#<publicId>` はCloud認証より手前で閲覧画面を起動します。URLとCloud設定が
+有効な場合に、ブラウザーのAuthセッションを初期化しないPublishable Key専用の
+クライアントで既存の `load_live_timetable_public` を呼びます。
+進行と閲覧公開が両方ONの間、URLを知る人は転送先も含めて閲覧できます。
+初版は既存Public DTOを採用し、API応答には全開催日・全Stageの演目名、予定・実時刻、
+Section名・予定時刻が含まれます。公開停止後に再公開する際は同じURLを使う方針です。
+
+画面にイベント名、開催日・Stage選択、現在・次の枠、次が休憩のときの次の出演、
+進行一覧と予定・実時刻を表示します。開催日の初期表示はイベント時間帯で当日を優先し、
+再取得時は存在する選択を維持します。選んだStageの進行順に表示し、日またぎに日付の差を
+付けます。Section情報はAPI応答に含まれ、画面では省略します。
+現在の枠はカードで示します。演奏中はバンド名を最も大きく表示し、一覧の現在行にも
+青系の背景と「演奏中」を付けます。休憩中はカードと一覧に「休憩中」を表示します。
+次の枠と次の出演はカードの下に短い行で表示します。
+
+同時取得は1件で、表示中は成功から30秒後に取得します。非表示・オフライン時は
+定期取得を止め、取得中の通信を中断します。タブ・回線復帰時に再取得し、通信は10秒で
+中断します。通信失敗時は前回取得時点の情報であることを表示し、最後の成功から
+45秒経過すると進行内容を隠します。期限は通信の待機とは独立し、タブ復帰時にも判定します。
+`NOT_FOUND` は内容を破棄して定期取得を止めます。手動更新で取得できたら定期取得を
+再開します。不正応答は即時に内容を破棄します。閲覧データはメモリ内に保持します。
+
+### 合成データでのローカル確認
+
+依存インストール済みの状態でリポジトリルートから実行します。
+
+```powershell
+node scripts/previewPublicLiveTimetable.mjs
+```
+
+端末に表示されたURLを開きます。既定の5180番を使用中なら、`--port 5183` を追加して起動できます。
+ローカルViteが既存の公開RPCと同じURL・応答形式で合成DTOを返します。
+実際のCloud設定は読み込まず、Supabaseへの接続はありません。初日の「メインステージ」
+で演奏中・次の休憩・日またぎを、「長い名称の例」と「休憩中の例」でそれぞれの表示を
+確認できます。2日目のメインステージ・サブステージ・ホールは、順に次の開始待ち・
+開始前・終了の例です。存在しないUUIDには `null` を返します。終了は Ctrl+C です。
+
+### Ownerによる閲覧公開管理
+
+#17 `20261127141022_live_timetable_public_view_management.sql` は
+`load_live_timetable_authorized_with_public_view(uuid)` と
+`set_live_timetable_public_view(uuid,text,boolean)` を追加します。新しいreadはロックを保持した
+同じトランザクションで、従来の認可DTOを `timetable` に、Ownerの実効公開状態を
+`publicViewEnabled` に返します。Editor／Viewerには公開状態をJSON `null` で返します。
+旧認可read・進行切替・Stage操作の引数と応答形式は従来どおりです。
+
+閲覧公開と進行切替は同じ管理関数を使い、現在のOwner所属 → Live行 → Stage通知用更新の
+順にロックします。担当割当と共通のmanagement revisionを文字列で照合します。現在の
+revisionと状態が一致する再指定は成功し、revisionと時刻は据え置きます。値が変わる場合は
+management revisionを1進め、Stageの通知用 `updated_at` を更新します。Stage revision、
+演目と実時刻、割当、Cloud保存内容は保持します。
+
+開始にはLive進行ONが必要です。閲覧公開の停止では進行を維持します。
+進行OFFは閲覧公開OFFと同時に確定し、進行再有効化後の公開にはOwnerの明示操作が必要です。
+#16で進行OFFのまま残っていた公開フラグがあっても、実効公開はOFFで、進行の再有効化時に
+フラグをOFFに揃えます。公開IDは再公開でも維持します。新しいブラウザー用RPCは
+`authenticated` に明示付与し、状態変更はDB内部でOwnerに限定します。
+
+専用ProjectとPreviewでの適用順序、実端末と負荷の確認は
+[専用HostedとPreviewへの閲覧公開管理の反映](live-tt-deployment.md#11-専用hostedとpreviewへの閲覧公開管理の反映) を参照してください。
+
 ## 後続PRへ残すもの
 
-- サークル員向けのログイン不要な閲覧専用UI
-- 一般向け公開Live TT routeと、`public_view_enabled`を運用上有効化する手順
+- 専用Hostedへの#17適用と、専用Previewでの匿名到達性・共有確認
 - skip/cancel/実時間訂正と監査履歴
 - Live記録の削除・保存期間・export
 - 公開IDのrotate/revoke

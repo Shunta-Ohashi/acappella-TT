@@ -176,6 +176,40 @@
   background: #fff8e9;
 }
 
+.live-operator-public-view {
+  display: grid;
+  gap: 0.65rem;
+}
+
+.live-operator-public-view-heading,
+.live-operator-public-view-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem;
+}
+
+.live-operator-public-view-heading {
+  justify-content: space-between;
+}
+
+.live-operator-public-view-heading strong {
+  padding: 0.25rem 0.55rem;
+  border-radius: 0.5rem;
+  background: #f5f7fb;
+}
+
+.live-operator-public-view p {
+  margin: 0;
+  color: #4a5568;
+  font-size: 0.9rem;
+}
+
+.live-operator-public-view-actions button {
+  flex: 1 1 10rem;
+  min-height: 2.75rem;
+}
+
 .live-operator-primary-action {
   width: 100%;
   min-height: 3rem;

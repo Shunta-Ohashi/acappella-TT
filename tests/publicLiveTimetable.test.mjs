@@ -1,0 +1,252 @@
+import assert from 'node:assert/strict'
+import test from 'node:test'
+import { resolveAppStartupMode } from '../src/appStartup.ts'
+import { resolveCloudConfig } from '../src/cloud/cloudConfig.ts'
+import {
+  resolveLiveTimetableHash,
+  resolvePublicLiveTimetableRoute,
+} from '../src/live/liveTimetableRouting.ts'
+import { parsePublicLiveTimetable } from '../src/live/liveTimetableRepository.ts'
+import { createPublicLiveTimetableReader } from '../src/live/publicLiveTimetableClient.ts'
+import {
+  formatPublicLivePlannedMinute,
+  getPublicLiveTimetableSummary,
+  resolvePublicLiveTimetableSelection,
+} from '../src/live/publicLiveTimetablePresentation.ts'
+import { createPublicLiveTimetableSync } from '../src/live/publicLiveTimetableSync.ts'
+import { createPublicLiveFixture, publicLiveFixtureId } from './fixtures/publicLiveTimetable.mjs'
+
+test('公開routeは専用queryとUUIDを検証し、Cloud認証より先に分岐する', () => {
+  const id = 'abadcafe-0000-4000-8000-000000000001'
+  assert.deepEqual(resolvePublicLiveTimetableRoute('?view=live', `#${id.toUpperCase()}`),
+    { kind: 'public-live', publicId: id })
+  for (const hash of ['', '#', '#invalid', `#${id}&extra=1`, '#share=value', '#live=event']) {
+    assert.deepEqual(resolvePublicLiveTimetableRoute('?view=live', hash), { kind: 'invalid' })
+  }
+  assert.deepEqual(resolvePublicLiveTimetableRoute('?view=live&view=live', `#${id}`),
+    { kind: 'invalid' })
+  assert.equal(resolvePublicLiveTimetableRoute('', `#${id}`), undefined)
+  assert.equal(resolvePublicLiveTimetableRoute('?other=live', '#share=value'), undefined)
+  assert.deepEqual(resolveLiveTimetableHash('#live=event'), { kind: 'live', eventId: 'event' })
+  for (const cloudStatus of ['disabled', 'invalid', 'enabled']) {
+    assert.equal(resolveAppStartupMode({ isPublicLive: true, isShare: false, cloudStatus }), 'public-live')
+  }
+})
+
+test('公開readerはPublishable Keyで既存のRPCを呼び、ID・応答・中断を検証する', async t => {
+  const config = resolveCloudConfig({
+    supabaseUrl: 'http://127.0.0.1:5180',
+    supabasePublishableKey: 'sb_publishable_local_public_live_fixture',
+  })
+  assert.equal(config.status, 'enabled')
+  let response = () => Response.json(createPublicLiveFixture())
+  const fetch = t.mock.method(globalThis, 'fetch', async (_url, _options) => response())
+  const read = createPublicLiveTimetableReader(config)
+  assert.equal((await read('invalid')).error.code, 'INVALID_ARGUMENT')
+  assert.equal(fetch.mock.callCount(), 0)
+
+  const controller = new AbortController()
+  const result = await read(publicLiveFixtureId, controller.signal)
+  assert.equal(result.ok, true)
+  assert.equal(result.value.publicId, publicLiveFixtureId)
+  const [url, options] = fetch.mock.calls[0].arguments
+  const request = new Request(url, options)
+  assert.equal(request.url, `${config.supabaseUrl}/rest/v1/rpc/load_live_timetable_public`)
+  assert.equal(request.method, 'POST')
+  assert.equal(request.headers.get('apikey'), config.supabasePublishableKey)
+  const authorization = request.headers.get('Authorization')
+  assert.ok(authorization === null || authorization === `Bearer ${config.supabasePublishableKey}`)
+  assert.deepEqual(await request.json(), { p_public_id: publicLiveFixtureId })
+  controller.abort()
+  assert.equal(options.signal.aborted, true)
+
+  response = () => Response.json(null)
+  assert.equal((await read(publicLiveFixtureId)).error.code, 'NOT_FOUND')
+  response = () => Response.json({ ...createPublicLiveFixture(), workspaceId: 'unlisted' })
+  assert.equal((await read(publicLiveFixtureId)).error.code, 'INVALID_RESPONSE')
+  response = () => Response.json(createPublicLiveFixture('10000000-0000-4000-8000-000000000011'))
+  assert.equal((await read(publicLiveFixtureId)).error.code, 'INVALID_RESPONSE')
+  response = () => new Response('invalid json')
+  assert.equal((await read(publicLiveFixtureId)).error.code, 'INVALID_RESPONSE')
+  response = () => { throw new TypeError('network unavailable') }
+  assert.equal((await read(publicLiveFixtureId)).error.code, 'SUPABASE_ERROR')
+})
+
+test('開催日・Stage選択はイベント時間帯で初期化し、位置が存在する限り維持する', () => {
+  const timetable = parsePublicLiveTimetable(createPublicLiveFixture())
+  assert.ok(timetable)
+  const now = Date.parse('2026-11-27T15:00:00Z')
+  const today = resolvePublicLiveTimetableSelection(timetable, {}, now)
+  assert.equal(today.day.date, '2026-11-28')
+  assert.equal(today.stage.position, 2)
+  const selection = { dayPosition: 0, stagePosition: 1 }
+  assert.equal(resolvePublicLiveTimetableSelection(timetable, selection, now).stage.position, 1)
+  const changed = { ...timetable, stages: timetable.stages.filter(stage => stage.position !== 1) }
+  assert.equal(resolvePublicLiveTimetableSelection(changed, selection, now).stage.position, 0)
+  assert.equal(resolvePublicLiveTimetableSelection({ ...changed, stages: [] }, selection, now).stage,
+    undefined)
+  assert.equal(resolvePublicLiveTimetableSelection(timetable, {}, 0).day.position, 0)
+})
+
+test('現在・次の枠・次の出演と日またぎをPublic DTOから表示する', () => {
+  const timetable = parsePublicLiveTimetable(createPublicLiveFixture())
+  const [main, empty, waiting, notStarted, completed] = timetable.stages
+  const summary = getPublicLiveTimetableSummary(main)
+  assert.equal(summary.current.displayName, '月明かりカルテット')
+  assert.equal(summary.next.kind, 'break')
+  assert.equal(summary.nextPerformance.displayName, 'コーラス・ラボ')
+  assert.equal(getPublicLiveTimetableSummary(empty).next, undefined)
+  assert.equal(getPublicLiveTimetableSummary(waiting).current, undefined)
+  assert.equal(getPublicLiveTimetableSummary(notStarted).next.displayName, '四季の歌')
+  assert.equal(getPublicLiveTimetableSummary(completed).next, undefined)
+  assert.equal(formatPublicLivePlannedMinute(1439), '23:59')
+  assert.equal(formatPublicLivePlannedMinute(1445), '翌日 00:05')
+  assert.equal(formatPublicLivePlannedMinute(2880), '+2日 00:00')
+})
+
+const response = (code) => ({ ok: false, error: { code, message: code } })
+const success = { ok: true, value: parsePublicLiveTimetable(createPublicLiveFixture()) }
+const flush = () => new Promise(resolve => setImmediate(resolve))
+
+const setupSync = t => {
+  t.mock.timers.enable({ apis: ['setTimeout', 'Date'], now: new Date('2026-11-27T09:00:00Z') })
+  const reads = []
+  const states = []
+  const sync = createPublicLiveTimetableSync({
+    publicId: publicLiveFixtureId,
+    read: (id, signal) => new Promise(resolve => reads.push({ id, signal, resolve })),
+    onChange: state => states.push(state),
+  })
+  t.after(() => sync.dispose())
+  return {
+    sync,
+    reads,
+    get state() { return states.at(-1) },
+    async tick(milliseconds) {
+      t.mock.timers.tick(milliseconds)
+      await flush()
+    },
+    async settle(result, index = reads.length - 1) {
+      reads[index].resolve(result)
+      await flush()
+    },
+  }
+}
+
+test('初回・手動・30秒pollが重複せず、非表示中の通信は止まる', async t => {
+  const run = setupSync(t)
+  run.sync.setAvailability(false, true)
+  assert.equal(run.reads.length, 0)
+  run.sync.setAvailability(true, true)
+  await run.sync.refresh(true)
+  assert.deepEqual(run.reads.map(read => read.id), [publicLiveFixtureId])
+  await run.settle(success)
+  await run.tick(29_999)
+  assert.equal(run.reads.length, 1)
+  await run.tick(1)
+  assert.equal(run.reads.length, 2)
+  run.sync.setAvailability(false, true)
+  assert.equal(run.reads[1].signal.aborted, true)
+  await run.tick(50_000)
+  assert.equal(run.reads.length, 2)
+  run.sync.setAvailability(true, true)
+  await flush()
+  assert.equal(run.reads.length, 3)
+})
+
+test('取得失敗で前回の内容を残し、次のread待機中でも45秒で消す', async t => {
+  const run = setupSync(t)
+  run.sync.setAvailability(true, true)
+  await flush()
+  await run.settle(success)
+  const received = run.state.lastFetchedAt
+  await run.tick(30_000)
+  await run.tick(7_000)
+  await run.settle(response('SUPABASE_ERROR'))
+  assert.equal(run.state.status, 'connection-error')
+  assert.equal(run.state.timetable, success.value)
+  await run.tick(2_000)
+  await run.tick(5_999)
+  assert.equal(run.state.refreshing, true)
+  assert.equal(run.state.timetable, success.value)
+  await run.tick(1)
+  assert.equal(run.state.refreshing, true)
+  assert.equal(run.state.lastFetchedAt, received)
+  assert.equal(run.state.timetable, undefined)
+  await run.settle(success)
+  assert.equal(run.state.timetable, success.value)
+})
+
+test('停止応答はデータを消し、タブ・回線復帰や手動取得失敗でpollを再開しない', async t => {
+  const run = setupSync(t)
+  run.sync.setAvailability(true, true)
+  await flush()
+  await run.settle(success)
+  void run.sync.refresh(true)
+  await flush()
+  await run.settle(response('NOT_FOUND'))
+  assert.equal(run.state.status, 'unavailable')
+  assert.equal(run.state.timetable, undefined)
+  run.sync.setAvailability(false, false)
+  run.sync.setAvailability(true, true)
+  await run.tick(60_000)
+  assert.equal(run.reads.length, 2)
+
+  void run.sync.refresh(true)
+  await flush()
+  await run.settle(response('SUPABASE_ERROR'))
+  await run.tick(60_000)
+  assert.equal(run.reads.length, 3)
+  void run.sync.refresh(true)
+  await flush()
+  await run.settle(success)
+  await run.tick(30_000)
+  assert.equal(run.reads.length, 5)
+})
+
+test('非表示でタイマーが実行されなくても復帰時に期限を再判定し、回線復帰で取得する', async t => {
+  const run = setupSync(t)
+  run.sync.setAvailability(true, true)
+  await flush()
+  await run.settle(success)
+  run.sync.setAvailability(false, true)
+  t.mock.timers.setTime(Date.now() + 45_001)
+  run.sync.setAvailability(true, true)
+  assert.equal(run.state.timetable, undefined)
+  await flush()
+  assert.equal(run.reads.length, 2)
+  run.sync.setAvailability(true, false)
+  assert.equal(run.reads[1].signal.aborted, true)
+  assert.equal(run.state.status, 'connection-error')
+  run.sync.setAvailability(true, true)
+  await flush()
+  assert.equal(run.reads.length, 3)
+})
+
+test('不正な応答は即時に破棄し、10秒で中断した応答や終了後の応答を無視する', async t => {
+  const run = setupSync(t)
+  run.sync.setAvailability(true, true)
+  await flush()
+  await run.settle(success)
+  void run.sync.refresh(true)
+  await flush()
+  await run.settle(response('INVALID_RESPONSE'))
+  assert.equal(run.state.timetable, undefined)
+  assert.equal(run.state.status, 'invalid-response')
+  await run.tick(2_000)
+  await run.tick(10_000)
+  assert.equal(run.reads[2].signal.aborted, true)
+  assert.equal(run.state.status, 'connection-error')
+  await run.tick(4_000)
+  await run.settle(response('NOT_FOUND'))
+  assert.equal(run.state.status, 'unavailable')
+  await run.settle(success, 2)
+  assert.equal(run.state.status, 'unavailable')
+  assert.equal(run.state.timetable, undefined)
+  void run.sync.refresh(true)
+  await flush()
+  run.sync.dispose()
+  assert.equal(run.reads[4].signal.aborted, true)
+  await run.settle(success)
+  assert.equal(run.state.timetable, undefined)
+})

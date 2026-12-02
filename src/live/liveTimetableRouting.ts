@@ -1,4 +1,28 @@
+import { normalizeLiveTimetableUuid } from './liveTimetableId.ts'
+
 const LIVE_TIMETABLE_HASH_PREFIX = '#live='
+const PUBLIC_LIVE_VIEW = 'live'
+
+export const createPublicLiveTimetableUrl = (origin: string, publicId: string): string | undefined => {
+  const id = normalizeLiveTimetableUuid(publicId)
+  if (!id) return undefined
+  const url = new URL('/', origin)
+  url.searchParams.set('view', PUBLIC_LIVE_VIEW)
+  url.hash = id
+  return url.href
+}
+
+export const resolvePublicLiveTimetableRoute = (
+  search: string,
+  hash: string,
+): { kind: 'public-live'; publicId: string } | { kind: 'invalid' } | undefined => {
+  const views = new URLSearchParams(search).getAll('view')
+  if (!views.includes(PUBLIC_LIVE_VIEW)) return undefined
+  const publicId = views.length === 1 && hash.startsWith('#')
+    ? normalizeLiveTimetableUuid(hash.slice(1))
+    : undefined
+  return publicId ? { kind: 'public-live', publicId } : { kind: 'invalid' }
+}
 
 export interface LiveTimetableRoute {
   kind: 'live'

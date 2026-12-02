@@ -3,6 +3,7 @@
 この文書は`20261021050414_live_timetable_operator_ui.sql`と、認証済み運営者向け
 `#live=<Event ID>`画面の契約を記録します。通常Appは引き続きCloud Snapshot V1を使用し、
 Cloud V2 backfill / cutover、匿名観客向け画面、Live DTOのlocalStorage保存は行いません。
+Ownerの閲覧公開管理は後段の [#17の閲覧公開管理](#17の閲覧公開管理) に追記しています。
 
 ## データ・認可境界
 
@@ -609,8 +610,33 @@ $hostedSmokeExit = $LASTEXITCODE
 
 ## 今回の範囲外
 
-- 匿名観客向けLive routeと公開opt-inの運用UI
+- #79当時の匿名Live routeと公開opt-inの運用UI。後続実装は下記を参照
 - skip / cancel / 実時刻訂正 / 監査履歴
 - Live記録の削除、保存期間、export
 - Hostedでの負荷、長時間接続、background throttling実測
+
+## #17の閲覧公開管理
+
+Ownerの運営画面に、イベント単位の閲覧公開状態、開始・停止、URLコピーを追加しました。
+進行と閲覧公開は別の操作です。公開開始の確認文には、全開催日・全Stage、APIに含まれる
+Section名・予定時刻、転送先も閲覧できることを表示します。進行無効化では閲覧公開も停止します。
+共有URLは `/?view=live#<publicId>` で、同じPreview origin内で再公開しても変わりません。
+
+コピーと公開切替は対象の認可readで確認した状態に基づきます。操作中、再取得中と失敗中、
+stale・offline、結果不明の間は「確認中」と表示し、公開切替とURLコピーを無効にします。
+失敗・競合後もmutationを自動再送せず、従来の再取得barrierを使います。公開変更の結果が
+不明な場合は、対象Liveの同一scopeで新しいmanagement revisionを確認できた時点の状態を表示し、
+どの操作が反映したかの断定は行いません。
+
+合成データのローカル画面は、依存インストール後に以下で開けます。
+
+```powershell
+node scripts/previewPublicLiveTimetable.mjs --owner
+```
+
+表示された `http://127.0.0.1:5182/__live-owner-preview` を開き、Live進行ON → 閲覧公開開始 →
+URLコピー → 別タブで閲覧 → 閲覧公開停止を確認します。5182のoriginは合成セッションと
+模擬RPCを使います。公開・進行の模擬状態はサーバー停止時に消えます。
+DB検証手順は [SQL fixture](../supabase/tests/README.md#live-timetable-public-view-management)、
+専用Hostedの確認手順は [deployment runbook](live-tt-deployment.md#11-専用hostedとpreviewへの閲覧公開管理の反映) を参照してください。
 

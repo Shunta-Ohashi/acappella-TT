@@ -1,6 +1,6 @@
 # acappella-TT 開発・運用準備の引き継ぎ
 
-更新日：2026-11-26 JST。新しいチャットでは、本書と適用されるAGENTS.mdを読み、実際のブランチ・HEAD・差分を確認してから作業する。
+更新日：2026-12-01 JST。新しいチャットでは、本書と適用されるAGENTS.mdを読み、実際のブランチ・HEAD・差分を確認してから作業する。
 
 ## 1. この引き継ぎの根拠と現在地
 
@@ -58,7 +58,7 @@
 
 - 保存済みV1からbackendでLive投影を作り、独立した4テーブルに保存する。Live進行は元Snapshot・Cloud Event revision・Workspace generationを書き換えない。PA／Duty／Member等の個人情報をLive投影へ流用しない。
 - Ownerは全Stageの進行と管理操作が可能。Editor／Viewerは明示割当されたStageに限り操作可能。割当時roleと現在role、認可epochの一致が必要。role変更・削除再追加後に古い割当を復活させない。
-- `is_published`は**Live進行有効化**。匿名公開には別の`public_view_enabled`が必要で、既定false。現在のUIには匿名公開を有効にする機能を追加していない。
+- `is_published`は**Live進行有効化**。匿名閲覧には別の`public_view_enabled`が必要で、既定false。Ownerの公開管理は#17のローカル実装に含まれる。専用Hostedへの適用状況は第8節を参照。
 - UIでの新規投影はOwnerによる`create`だけ。未保存の通常TT編集は含めず、通常TTからLiveへの自動追随・UIでの再投影は未実装。Liveが残るEventの削除はFKで拒否する。削除・保管期間・exportは後続課題。
 - EdgeはJWTから本人を確定し、backend RPCがOwner・Event・revision・digestを再検証する。ブラウザからSnapshot本文や信頼済みactor IDを受け取る設計にはしない。
 
@@ -82,12 +82,12 @@
 | Live投影・server本人確認 | `src/live/liveTimetableProjection.ts`、`liveTimetableProjectionEndpoint.ts`、`supabase/functions/create-live-timetable/index.ts` |
 | Live DTO／API／source revision | `src/live/liveTimetableRepository.ts`、`liveTimetableSourceRevision.ts`。#16の`*_serialized` RPCがJSON境界のbigint精度を維持 |
 | UI・同期・結果不明 | `src/components/LiveTimetableOperatorPage.tsx`／CSS、`src/live/liveTimetableSync.ts`の`canRunLiveMutation()`、`isLiveOperatorMutationReconciled()`等 |
-| DB定義 | `supabase/migrations/20261019154519_live_timetable_state_foundation.sql`（#15）、`20261021050414_live_timetable_operator_ui.sql`（#16） |
+| DB定義 | `supabase/migrations/20261019154519_live_timetable_state_foundation.sql`（#15）、`20261021050414_live_timetable_operator_ui.sql`（#16）、`20261127141022_live_timetable_public_view_management.sql`（#17） |
 | Node回帰テスト | `tests/liveTimetableFoundation.test.mjs`、`liveTimetableOperatorUi.test.mjs`、`cloudConfig.test.mjs`、`deploymentConfig.test.mjs`等 |
 | 実通信smoke | `scripts/liveTimetableFoundationHttpRealtimeSmoke.mjs`。API 56121／DB 56122の専用使い捨て環境限定 |
 | DB fixture／catalog | `supabase/tests/live_timetable_state_foundation*.sql`、`cloud_event_migration_history_preflight.sql`、`cloud_event_migration_history_catalog_regression.sql`、`scripts/cloudEventMigrationCatalogRegression.mjs` |
 
-リポジトリには16 migrationが存在する。DBごとの適用状況とは別。通常Cloud V1 gatewayは`load_cloud_events_page_authorized`、`save-cloud-event`、`delete_cloud_event_authorized`を使用する。
+リポジトリには17 migrationが存在する。DBごとの適用状況とは別。通常Cloud V1 gatewayは`load_cloud_events_page_authorized`、`save-cloud-event`、`delete_cloud_event_authorized`を使用する。
 
 [コード] Nodeは`package.json`で24.x、CIはNode 24／pnpm 10、Denoは2.9.7。CIはNode tests／typecheck／lint／buildと4 Edge FunctionのDeno checkを定義。実PostgreSQL／実HTTP smokeは通常CIに含まれない。`vercel.json`にはViteのbuild設定があるが、Vercel管理画面のProduction Branch・自動配備先をそれだけで断定しない。
 
@@ -486,6 +486,151 @@
 - mismatch／未対応配置／欠落ならBLOCKEDと具体的理由を記録し、修復・別DB探索・方法Bへの自動切替をしない。未完了を成功扱いしない。
 
 旧runの `PUBLIC` 向け `USAGE` の差と別版での検証結果は第6節に記録した。
+
+### 2026-11-27 JSTの公開Live閲覧側
+
+- `feature/live-tt-operator-ui` の `bcb14490cb96acf60cfc02078c9766ce941a5c5e` を基点に、
+  `/?view=live#<publicId>` の閲覧画面と自動更新を実装した。画面は既存Public DTOの範囲を使う。
+  全開催日・全Stageをイベント単位で公開し、API応答にはSection名・予定時刻も含まれる。
+  公開中はURLを知る人が閲覧でき、再公開には同じURLを使う。
+- 合成DTOと模擬通信で確認した。Nodeテスト2053件（公開Live追加9件）、型検査、lint、
+  build、Denoの既存4 Function型検査が通過。ローカルChromeの320／375／900pxで表示を確認し、
+  公開RPC呼出し、既存セッションの保持、日・Stage選択、通信失敗、タブ復帰時の期限切れ、
+  停止応答と手動再確認を確認した。起動コマンドと同期の契約は
+  [公開リンクの閲覧画面](live-tt-state-foundation.md#公開リンクの閲覧画面) を参照。
+- Owner側の実装は次節を参照。従来のHosted smokeと復元判定の証明範囲、
+  無料・少人数での方針、本番導入保留は第6節・第8節のとおり。
+
+### 2026-11-28 JSTのOwner公開管理
+
+- 閲覧側の作業ツリーを保持し、Ownerの閲覧公開開始・停止、URLコピー、認可read、新規
+  `20261127141022_live_timetable_public_view_management.sql`（#17）を追加した。
+  既存認可read・進行切替・Stage操作の引数と応答形式を保つ。公開管理と進行切替は
+  同じmanagement revisionを使い、進行OFFで公開もOFFになる。再公開では公開IDを維持する。
+  操作中や再取得結果が得られない間は「確認中」で、コピーは無効。
+- 実SQLは今回専用PostgreSQL 17.11（system identifier `7712853648630714404`）で実行。
+  接続先はコンテナ内Unix socket `/var/run/postgresql`、DB `postgres`、管理ユーザー
+  `supabase_admin`。TCPポート公開なし・network none。Dockerコンテナ名は
+  `acappella-tt-public-view-4ab6fbb046d1`、完全IDは
+  `a5aa4d9746173c0de064a4fe73569e8d9b5692e102640418ccacc41aa43ee034`。
+  既存の固定イメージ `public.ecr.aws/supabase/postgres@sha256:06ddc7962e11ab0f4f0334fd05671e97c30ea202f6e6a7113800bd3d6e416108`
+  を使い、データとソケットはtmpfs。新規の名前付きvolumeやネットワークは作成していない。
+- 旧16件の適用 → #16の合成データ投入 → #17適用を確認。Owner／editor／viewer／別Workspaceの
+  Owner／anonの権限、大きなbigintのCAS、同一状態再指定、公開開始・停止、進行OFF→ONで
+  再公開されないこと、同じ公開IDを確認。公開開始と進行OFF、公開停止と担当変更の2組で
+  別接続のロック待ちを観測し、後着操作は `40001`。Stage revision、演目・実時刻・担当割当、
+  Cloudデータを照合した。旧Live SQL fixtureは、この隔離DBに最小のAuth fixture列
+  `email_confirmed_at` を追加して通過。実SQLの旧認可read・旧進行切替・公開応答は
+  既存パーサーで確認した。実catalogと模擬履歴17件の照合は `new-only`、差異0件。
+  その照合では、このイメージの管理ユーザー既定のsearch pathに含まれる `auth` を除き、
+  `public,extensions` を指定した。証拠は `%TEMP%\acappella-tt-public-view-4ab6fbb046d1-sql.log` と
+  `%TEMP%\acappella-tt-public-view-4ab6fbb046d1-preflight.json` に記録した。
+  試験後は完全ID・名前・専用ラベルを照合し、新設コンテナだけを終了値0で停止して削除した。
+  コンテナの不存在を確認し、SQL証拠に記録した。
+- Nodeテスト2058件、型検査、lint、build、Deno既存4 Functionの型検査が通過。
+  Chromeの320／375pxでOwner画面を確認した。模擬通信で競合、反映後の応答消失と再取得失敗、
+  再取得での確定、URLコピー値、イベント切替後の旧応答の破棄、匿名閲覧を確認した。
+  [合成Ownerプレビュー](live-tt-operator-ui.md#17の閲覧公開管理) を参照。
+- 次は専用Projectの#16までの履歴・catalog照合、#17適用、専用Preview配備、合成Eventの
+  公開開始→未ログイン閲覧→進行反映→公開停止の通し確認。
+  [適用と確認手順](live-tt-deployment.md#11-専用hostedとpreviewへの閲覧公開管理の反映) を参照。
+  Hostedの適用、実端末・負荷の確認、本番配備は未実施。
+
+### 2026-12-01 JSTの公開Live表示と今後のお知らせの方針
+
+- 公開Liveでは、現在のバンド名・「演奏中」を青系のカードで最も強く表示する。
+  次の枠と次の出演はカードの下に置き、一覧の現在行にも同系統の表示を使う。
+  休憩中は「休憩中」と表示する。合成デモに長い名称と休憩中の例を追加した。
+  [表示とローカル確認手順](live-tt-state-foundation.md#公開リンクの閲覧画面) を参照。
+- Chromeの320／375／1024pxで、演奏中、長い名称、休憩中、開始前、次の開始待ち、
+  終了、枠なし、45秒の期限切れを合成データで確認した。Nodeテスト2058件、型検査、lint、
+  build、既存Deno Edge Function 4件の型検査が通過。今回の確認範囲はローカル。
+- 出演者同士の会話は既存のLINEグループを継続する。自由投稿型の専用チャットは当面保留。
+  優先する追加候補は、公開Live画面内の読み取り専用「進行のお知らせ」。
+- 初版の候補は、既存Public DTOの演目名・実開始・実終了に基づく開始・終了の履歴。
+  保存された進行実績を表示するもので、通知の送信記録および変更されない監査履歴とは
+  区別する。過去の開始時点における「次の出演者」など、保存されていない情報は推測で補わない。
+  公開範囲と公開停止時の扱いは公開Liveに合わせる。
+- 画面内のお知らせと、画面を閉じていても届くWeb Pushは別の段階とする。Web Pushと
+  ホーム画面への追加対応は必要になった時点で検討。LINE自動通知の過去の検討記録を保持し、
+  実装は当面保留する。今回のお知らせ関連の成果は方針記録まで。
+- 無料・少人数での開発と検証を継続する。専用Hostedへの#17適用とPreview配備、
+  合成Eventでの公開開始→匿名閲覧→進行反映→公開停止の通し確認が残る。
+  [適用・配備の手順](live-tt-deployment.md#11-専用hostedとpreviewへの閲覧公開管理の反映) を参照。
+
+### 2026-12-01 JSTの専用Hosted適用前の照合
+
+- 本日12:06前後（JST）にCodexが確認。ローカルHEAD・現在のGitHub PR #79のheadは
+  `bcb14490cb96acf60cfc02078c9766ce941a5c5e`、対象は
+  `feature/live-tt-operator-ui`。PRはOpen・Draft・未マージ。
+  ローカルの対象差分は公開閲覧・自動更新・Owner公開管理・#17・UI調整と関連する
+  テスト・補助・文書。適用対象SQLは `20261127141022_live_timetable_public_view_management.sql`、
+  作業ツリーでのSHA-256は `1360cc95b17e4d664146dbfb7520805f26e153b53a66e6bad88134016f470af9`、
+  Git blobは `3bcb99a730887c33bfcf8d87d0fc994fa1ca086d`。#17は公開管理readとOwner専用mutation、
+  進行停止時の公開フラグ同時OFFを含む。配備用コミットは未作成。
+- Supabase専用Project `sqrbioyjhxoehbmacujf` の履歴16件はローカルの#16までと
+  版・名称が一致し、差分候補は#17のみ。読み取りSQLで公開フラグのboolean・NOT NULL・
+  default false、既存read／進行切替／割当と内部関数の実効権限、匿名のLiveテーブルアクセスなし、
+  #17の新RPCが未作成であることを確認。検証Workspace
+  `e73db27b-f32b-4310-8498-6a21269bd065` は存在し、Ownerは1件。
+- Supabase CLIはインストール済みの `2.120.0`。ローカルのリンク参照が専用Projectと一致する
+  ことを確認して `supabase db push --linked --dry-run` を起動した。結果を取得できず中断
+  したため、上記の履歴比較をCLIのdry-run成功とは扱わない。
+- Vercel専用Projectの既存Preview `dpl_H2Zco8DZRWELgRinmARPGTBe4Pb3` は
+  対象リポジトリ・ブランチの `bcb1449` に対応するREADYの配備。固定Preview aliasと
+  deployment固有URLは、認証なしのHTTP GETがVercel認証へ302で転送される。
+  前段のこの条件で今回の配備は停止した。固定Preview alias1件だけを対象にする例外案と
+  再開条件は [運用手順](live-tt-deployment.md#2026-12-01-jstの事前確認と停止) を参照。
+- #17適用・commit・push・新規配備・設定変更・Event操作は未実施。候補版の必須CI・
+  READY・通し確認は未実施。新Preview用のSupabase Redirect URLsは未照合。
+  以前のHosted smoke・復旧判定・本人報告は該当時点の記録を参照。
+
+### 2026-12-01 15:49 JSTからの再開確認
+
+- 本人は検証の入口に固定ブランチホストを使うと指定した。例外登録後、CodexはVercel APIで
+  `acappella-tt-live-test-git-feature-live-tt-27f486-shunta-ohashi.vercel.app` が専用Project
+  `prj_UOP4BmgnG7BgalwWxkkyNFnF490Y` の `dpl_H2Zco8DZRWELgRinmARPGTBe4Pb3`
+  （`feature/live-tt-operator-ui`、`bcb1449`、READY）を指すことを確認した。
+  認証情報・Cookie・bypass情報なしで `GET /?view=live` はHTTP 200でアプリのHTMLを返した。
+  同配備と1つ前の配備の固有URLは引き続きVercel認証へHTTP 302。Project全体の
+  Vercel AuthenticationはON。CodexによるVercel設定変更はなし。
+- CodexがVercel APIから対象ブランチのPreview用 `VITE_SUPABASE_URL` と
+  `VITE_CLOUD_REQUIRED` を直接取得し、専用SupabaseのURLと `true` を確認した。
+  現在の配信済みJavaScriptからも同じ専用Supabase URLを確認した。
+- アプリのMagic Link戻り先は固定ホスト直下 `/`。専用SupabaseのAuth設定をCLIで照合し、
+  許可された固定ホストのHTTPSルート1件をRedirect URLsに追加した。再読取りで許可先が
+  既存3件と追加1件の計4件であり、Site URLが同一であることを確認した。
+  本人のMagic Linkログインは未確認。
+- 中断済みCLIの終了、リンク先、CLI `2.120.0`、#17のSHA-256が前段と同じことを確認。
+  専用Projectの履歴は再読取りでも#16までの16件。CLIのdry-runは一時ログインロール初期化後の
+  接続段階で止まり、適用候補リストと成功終了コードを取得できなかった。
+  ローカルの接続元から専用ProjectのSession Pooler（5432）・Transaction Pooler（6543）への
+  TCP接続もタイムアウトし、CLI自身の5432接続は `SynSent` を観測した。専用Projectの
+  IPv4・IPv6ネットワーク制限は双方とも全許可を確認した。TCP接続が成立しない箇所の詳細は
+  未確定。接続再試行を中断し、CLIプロセスの終了を確認した。専用DBの再読取りでは
+  #17の履歴と新RPC 2件は未作成。再開時は [運用手順](live-tt-deployment.md#固定ブランチホストでの再開とdry-runの停止) を参照。
+- #17適用、候補commit・push、新規Preview・必須CI、検証Eventの操作、本人のスマホでの
+  通し確認は未実施。GitHub PR #79はOpen・Draft・未マージ。
+
+### 2026-12-02 JSTの適用再開
+
+- 本人のPowerShellで、専用Project `sqrbioyjhxoehbmacujf`、CLI `2.120.0`、
+  #17のSHA-256 `1360cc95b17e4d664146dbfb7520805f26e153b53a66e6bad88134016f470af9` の
+  照合を通過。既存のdry-run手順で候補が
+  `20261127141022_live_timetable_public_view_management.sql` の1件であることと
+  `DryRunExitCode=0` を本人が報告した。成功時のCLIの接続ホスト・認証経路全体・正確な
+  実行時刻は出力から確認できていない。
+- 本人は先行する接続失敗と `SQLSTATE 28P01` も報告した。成功した回はDBパスワードを
+  非表示入力する手順を使用していない。以前入力したパスワードについては未検証。
+- Dashboardで本人が確認したSession Poolerは
+  `aws-0-ap-northeast-1.pooler.supabase.com:5432`、DB `postgres`、ユーザー
+  `postgres.sqrbioyjhxoehbmacujf`。同じPCの同じHost・Portで、本人の
+  `Test-NetConnection` はeduroamとmeijoでFalse、スマホのテザリングでTrue。
+  その後テザリングでdry-runが成功した。学校側の具体的な遮断原因は未確定。
+- Codexは専用Projectの16件の履歴と#17のSHA-256を再照合した。適用前の新RPCの不存在、
+  既存RPCの署名と実効権限、匿名のLiveテーブル権限なし、公開フラグの列定義、
+  検証WorkspaceのOwner 1件を確認した。本人のdry-runと独立に、Codexの実行環境でも
+  Session Poolerの5432へのTCP到達を確認した。
 
 ## 9. 新しいチャットでの再開と作業範囲
 

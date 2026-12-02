@@ -1,0 +1,307 @@
+import { useEffect, useRef, useState, useSyncExternalStore } from 'react'
+import type { CloudConfig } from '../cloud/cloudConfig.ts'
+import type { EnabledCloudConfig } from '../cloud/supabaseClient.ts'
+import type {
+  LiveTimetableEntryView,
+  LiveTimetableStageView,
+} from '../live/liveTimetableRepository.ts'
+import { formatLiveTimetableTimestamp } from '../live/liveTimetablePresentation.ts'
+import { resolvePublicLiveTimetableRoute } from '../live/liveTimetableRouting.ts'
+import { createPublicLiveTimetableReader } from '../live/publicLiveTimetableClient.ts'
+import {
+  formatPublicLivePlannedMinute,
+  getPublicLiveTimetableSummary,
+  resolvePublicLiveTimetableSelection,
+  type PublicLiveTimetableSelection,
+} from '../live/publicLiveTimetablePresentation.ts'
+import {
+  createPublicLiveTimetableSync,
+  initialPublicLiveTimetableState,
+  type PublicLiveTimetableState,
+} from '../live/publicLiveTimetableSync.ts'
+import './PublicLiveTimetablePage.css'
+
+const subscribeToHash = (notify: () => void) => {
+  window.addEventListener('hashchange', notify)
+  return () => window.removeEventListener('hashchange', notify)
+}
+
+const getHash = () => window.location.hash
+
+export function PublicLiveTimetablePage({ config }: { config: CloudConfig }) {
+  const hash = useSyncExternalStore(subscribeToHash, getHash)
+  const route = resolvePublicLiveTimetableRoute(window.location.search, hash)
+  if (route?.kind === 'public-live' && config.status === 'enabled') {
+    return <PublicLiveTimetableView key={route.publicId} publicId={route.publicId} config={config} />
+  }
+  return (
+    <main className="public-live">
+      <header className="public-live-panel">
+        <h1>Live TT</h1>
+        <p role="alert">
+          {route?.kind !== 'public-live'
+            ? 'この閲覧リンクを開けません。共有されたURLを確認してください。'
+            : 'クラウド設定を確認できないため、Live TTを取得できません。'}
+        </p>
+      </header>
+    </main>
+  )
+}
+
+const stageStatusLabels: Record<LiveTimetableStageView['progressStatus'], string> = {
+  empty: '枠なし',
+  not_started: '開始前',
+  waiting: '次の開始待ち',
+  in_progress: '進行中',
+  completed: '終了',
+}
+
+const entryStatusLabels: Record<LiveTimetableEntryView['status'], string> = {
+  pending: '開始前',
+  in_progress: '進行中',
+  completed: '終了',
+}
+
+const entryName = (entry: LiveTimetableEntryView) =>
+  entry.kind === 'break' ? '休憩' : entry.displayName
+
+const currentEntryLabel = (entry: LiveTimetableEntryView) =>
+  entry.kind === 'break' ? '休憩中' : '演奏中'
+
+const plannedRange = (entry: LiveTimetableEntryView) =>
+  `${formatPublicLivePlannedMinute(entry.plannedStartMinute)}〜${formatPublicLivePlannedMinute(entry.plannedEndMinute)}`
+
+function EntryTimes({ entry, timeZone }: { entry: LiveTimetableEntryView; timeZone: string }) {
+  return (
+    <dl className="public-live-times">
+      <div><dt>予定</dt><dd>{plannedRange(entry)}</dd></div>
+      {entry.actualStartedAt && (
+        <div>
+          <dt>実開始</dt>
+          <dd>{formatLiveTimetableTimestamp(entry.actualStartedAt, timeZone)}</dd>
+        </div>
+      )}
+      {entry.actualEndedAt && (
+        <div>
+          <dt>実終了</dt>
+          <dd>{formatLiveTimetableTimestamp(entry.actualEndedAt, timeZone)}</dd>
+        </div>
+      )}
+    </dl>
+  )
+}
+
+function UpcomingEntry({ title, entry }: {
+  title: string
+  entry?: LiveTimetableEntryView
+}) {
+  return (
+    <div>
+      <dt>{title}</dt>
+      <dd>
+        {entry ? (
+          <>
+            <strong>{entryName(entry)}</strong>
+            <span>予定 {plannedRange(entry)}</span>
+          </>
+        ) : '次の枠はありません'}
+      </dd>
+    </div>
+  )
+}
+
+function StageProgress({ stage, timeZone }: { stage: LiveTimetableStageView; timeZone: string }) {
+  const { current, next, nextPerformance } = getPublicLiveTimetableSummary(stage)
+  return (
+    <>
+      <section className="public-live-panel" aria-labelledby="public-live-progress">
+        <div className="public-live-row">
+          <h2 id="public-live-progress">進行状況</h2>
+          {!current && (
+            <span className="public-live-status">{stageStatusLabels[stage.progressStatus]}</span>
+          )}
+        </div>
+        {current ? (
+          <div className="public-live-current" data-kind={current.kind}>
+            {current.kind === 'performance' && (
+              <p className="public-live-current-label">{currentEntryLabel(current)}</p>
+            )}
+            <h3 className="public-live-current-name">
+              {current.kind === 'performance' ? current.displayName : currentEntryLabel(current)}
+            </h3>
+            <EntryTimes entry={current} timeZone={timeZone} />
+          </div>
+        ) : <p className="public-live-no-current">進行中の枠はありません</p>}
+        <dl className="public-live-upcoming">
+          <UpcomingEntry title="次の枠" entry={next} />
+          {nextPerformance && <UpcomingEntry title="次の出演" entry={nextPerformance} />}
+        </dl>
+      </section>
+      <section className="public-live-panel" aria-labelledby="public-live-list">
+        <h2 id="public-live-list">進行一覧</h2>
+        {stage.entries.length === 0 ? <p>このStageに進行枠はありません。</p> : (
+          <ol className="public-live-entries" role="list">
+            {stage.entries.toSorted((left, right) => left.position - right.position).map(entry => {
+              const isCurrent = current?.position === entry.position
+              return (
+                <li
+                  key={entry.position}
+                  aria-current={isCurrent ? 'step' : undefined}
+                  data-kind={entry.kind}
+                  data-progress={entry.status}
+                >
+                  <div className="public-live-row">
+                    <strong>{entryName(entry)}</strong>
+                    <span className="public-live-status">
+                      {isCurrent ? currentEntryLabel(entry) : entryStatusLabels[entry.status]}
+                    </span>
+                  </div>
+                  <EntryTimes entry={entry} timeZone={timeZone} />
+                </li>
+              )
+            })}
+          </ol>
+        )}
+      </section>
+    </>
+  )
+}
+
+const describeSyncStatus = (state: PublicLiveTimetableState): string => {
+  switch (state.status) {
+    case 'loading':
+      return '読み込み中…'
+    case 'unavailable':
+      return '公開中のLive TTが見つかりません。'
+    case 'invalid-response':
+      return 'Live TTの応答を確認できません。'
+    case 'connection-error':
+      if (state.timetable) return '更新できません。前回取得時点の情報を表示しています。'
+      if (state.lastFetchedAt !== undefined) return '表示の有効期限が切れました。通信状態を確認してください。'
+      return 'Live TTを取得できません。通信状態を確認してください。'
+    case 'ready':
+      return state.timetable ? '' : '表示の有効期限が切れました。最新情報の取得をお待ちください。'
+  }
+}
+
+function PublicLiveTimetableView({ publicId, config }: {
+  publicId: string
+  config: EnabledCloudConfig
+}) {
+  const [view, setView] = useState<{
+    state: PublicLiveTimetableState
+    selection: PublicLiveTimetableSelection
+  }>({ state: initialPublicLiveTimetableState, selection: {} })
+  const syncRef = useRef<ReturnType<typeof createPublicLiveTimetableSync> | null>(null)
+
+  useEffect(() => {
+    const sync = createPublicLiveTimetableSync({
+      publicId,
+      read: createPublicLiveTimetableReader(config),
+      onChange: state => {
+        const route = resolvePublicLiveTimetableRoute(window.location.search, getHash())
+        if (route?.kind !== 'public-live' || route.publicId !== publicId) return
+        setView(previous => {
+          const { timetable, lastFetchedAt } = state
+          if (!timetable || timetable === previous.state.timetable || lastFetchedAt === undefined) {
+            return { ...previous, state }
+          }
+          const { day, stage } = resolvePublicLiveTimetableSelection(
+            timetable, previous.selection, lastFetchedAt,
+          )
+          return { state, selection: { dayPosition: day?.position, stagePosition: stage?.position } }
+        })
+      },
+    })
+    syncRef.current = sync
+    const updateAvailability = () => {
+      sync.setAvailability(document.visibilityState === 'visible', navigator.onLine)
+    }
+    const pause = () => sync.setAvailability(false, navigator.onLine)
+    document.addEventListener('visibilitychange', updateAvailability)
+    window.addEventListener('online', updateAvailability)
+    window.addEventListener('offline', updateAvailability)
+    window.addEventListener('pageshow', updateAvailability)
+    window.addEventListener('pagehide', pause)
+    updateAvailability()
+    return () => {
+      sync.dispose()
+      syncRef.current = null
+      document.removeEventListener('visibilitychange', updateAvailability)
+      window.removeEventListener('online', updateAvailability)
+      window.removeEventListener('offline', updateAvailability)
+      window.removeEventListener('pageshow', updateAvailability)
+      window.removeEventListener('pagehide', pause)
+    }
+  }, [config, publicId])
+
+  const { state, selection } = view
+  const { timetable, lastFetchedAt } = state
+  const date = lastFetchedAt === undefined ? undefined : new Date(lastFetchedAt)
+  const selected = timetable && lastFetchedAt !== undefined
+    ? resolvePublicLiveTimetableSelection(timetable, selection, lastFetchedAt)
+    : undefined
+  const statusMessage = describeSyncStatus(state)
+
+  return (
+    <main className="public-live" aria-labelledby="public-live-title">
+      <header className="public-live-panel">
+        <h1 id="public-live-title">{timetable?.eventName ?? 'Live TT'}</h1>
+        <div className="public-live-row public-live-sync">
+          <span>最終取得 {date ? (
+            <time dateTime={date.toISOString()}>
+              {date.toLocaleTimeString('ja-JP', { hourCycle: 'h23' })}
+            </time>
+          ) : '—'}</span>
+          <button type="button" disabled={state.refreshing} onClick={() => void syncRef.current?.refresh(true)}>
+            {state.refreshing ? '取得中…' : '更新'}
+          </button>
+        </div>
+        <div role="status">
+          {statusMessage && <p className="public-live-message" data-status={state.status}>{statusMessage}</p>}
+        </div>
+      </header>
+      {timetable && selected && (
+        <>
+          {selected.day ? (
+            <section className="public-live-panel public-live-filters" aria-label="表示対象">
+              <label>
+                開催日
+                <select
+                  value={selected.day.position}
+                  onChange={event => {
+                    const dayPosition = Number(event.currentTarget.value)
+                    setView(previous => ({ ...previous, selection: { dayPosition } }))
+                  }}
+                >
+                  {selected.days.map(day => <option key={day.position} value={day.position}>{day.date}</option>)}
+                </select>
+              </label>
+              <label>
+                Stage
+                <select
+                  disabled={!selected.stage}
+                  value={selected.stage?.position ?? ''}
+                  onChange={event => {
+                    const stagePosition = Number(event.currentTarget.value)
+                    setView(previous => ({
+                      ...previous,
+                      selection: { dayPosition: selected.day?.position, stagePosition },
+                    }))
+                  }}
+                >
+                  {!selected.stage && <option value="">Stageなし</option>}
+                  {selected.stages.map(stage => <option key={stage.position} value={stage.position}>{stage.name}</option>)}
+                </select>
+              </label>
+              <p>表示時刻 {timetable.timeZone}</p>
+            </section>
+          ) : <p className="public-live-panel">開催日がありません。</p>}
+          {selected.stage
+            ? <StageProgress stage={selected.stage} timeZone={timetable.timeZone} />
+            : selected.day && <p className="public-live-panel">この開催日にStageはありません。</p>}
+        </>
+      )}
+    </main>
+  )
+}

@@ -3,6 +3,7 @@
 この手順は、現行Cloud Snapshot V1アプリを新しいVercel＋Supabaseテスト環境へ公開する
 ためのものです。Live TT、Realtime、Workspaceの`ready`切替、Atomic Cutoverは実行
 しません。既存DBをresetせず、新規テストProjectだけを対象にします。
+第1〜10節は#16時点の手順です。閲覧公開管理を専用Projectへ追加する後続手順は第11節に記載します。
 
 ## 1. 公開する契約
 
@@ -344,3 +345,123 @@ SQL往復比較 `MISMATCH`・限定復元 `INCOMPLETE` は履歴として保持�
 Live進行状態、16番目は認証済みoperator route、Stage単位CAS、Realtime通知＋再取得を
 追加します。観客向け匿名公開routeはまだ有効化せず、Cloud Event V1をLive進行状態の
 保存先として流用しません。既存V1編集画面とは分離したままです。
+
+## 11. 専用HostedとPreviewへの閲覧公開管理の反映
+
+この節は後続作業の手順です。対象は `acappella-tt-live-validation`
+（`sqrbioyjhxoehbmacujf`）と同Projectに接続する専用Vercel Previewです。
+無料・少人数での検証を継続し、本番Projectと独自ドメインは保留します。
+
+### 2026-12-01 JSTの事前確認と停止
+
+専用Vercel Project `acappella-tt-live-test`（`prj_UOP4BmgnG7BgalwWxkkyNFnF490Y`）の
+Vercel AuthenticationはONです。Password ProtectionとTrusted IPsはOFFです。
+アカウント情報・Cookieを送らないHTTP GETで、既存deployment URLの `/?view=live` と
+同ブランチの固定Preview aliasがHTTP 302でVercel認証へ転送されることを確認しました。
+#17の適用、commit、push、新規配備、Authの設定変更、Event操作は保留しました。
+
+最小の設定案は、プロジェクト全体の保護を維持し、Deployment Protection Exceptionsに
+`acappella-tt-live-test-git-feature-live-tt-27f486-shunta-ohashi.vercel.app` の1件だけを
+登録することです。例外の範囲はこのホスト全体です。固定aliasの参照先が新しいPreviewへ
+切り替わったことを配備後に照合し、匿名の通し確認にも同じホストを使います。
+現行の公式仕様では全プランで利用可能です。今回の確認では設定を変更していません。
+[Vercelのドメイン例外](https://vercel.com/docs/deployment-protection/methods-to-bypass-deployment-protection/deployment-protection-exceptions)。
+
+このブランチ専用のPreview環境変数3件は存在を確認しました。Vercelコネクタは値を
+暗号化された状態で返したため、現在の `VITE_SUPABASE_URL` の実値と
+`VITE_CLOUD_REQUIRED` は適用前に再照合します。アプリのMagic Linkの戻り先は
+選んだPreviewのorigin直下 `/` です。固定aliasを使う場合は、専用Supabaseの
+Redirect URLsに同aliasのHTTPSルートが許可されているか確認します。
+専用Supabaseの履歴とローカルの#16までの版・名称は一致し、候補差分は#17です。
+CLI `2.120.0` のdry-runは専用Projectへのリンクを確認して起動しましたが、結果未取得で
+中断しました。再開時は履歴照合に加えてdry-runの結果も確認します。
+
+### 固定ブランチホストでの再開とdry-runの停止
+
+2026-12-01の15:49 JST以降に、CodexがVercel APIで固定ホストと専用Project・対象ブランチの
+対応を確認しました。現在の配備は `dpl_H2Zco8DZRWELgRinmARPGTBe4Pb3`
+（`bcb14490cb96acf60cfc02078c9766ce941a5c5e`）です。認証情報・Cookie・bypass情報なしの
+`GET /?view=live` で固定ホストはHTTP 200でアプリを返し、現配備と1つ前の配備の固有URLは
+HTTP 302でVercel認証へ転送されました。専用ProjectのVercel Authenticationは引き続きONです。
+
+対象ブランチのPreview設定から `VITE_SUPABASE_URL=https://sqrbioyjhxoehbmacujf.supabase.co`
+と `VITE_CLOUD_REQUIRED=true` をCodexが直接確認しました。現配備のJavaScriptからも
+同じ接続先を確認しました。SupabaseのRedirect URLsには固定ホストのHTTPSルートを1件追加し、
+再読取りで既存3件とSite URLが保持されたことを確認しました。本人のログインは未確認です。
+配備後は固定ホストの参照先と実際のアプリの通信先を再照合し、Owner操作と匿名閲覧の両方に
+この固定ホストを使います。
+
+前回のCLIプロセスは終了済みでした。CLI `2.120.0` と専用Projectのローカルリンクを確認して
+再試行しましたが、`Initialising login role...` から適用候補リストを得られませんでした。
+診断では接続失敗を検出し、同じ接続元から専用Poolerの5432・6543へのTCP接続は
+タイムアウトしました。CLIプロセス自身の5432接続でも `SynSent` を観測しました。
+専用ProjectのDBネットワーク制限はIPv4・IPv6とも全許可で、接続が成立しない箇所の詳細は
+未確定です。接続再試行を中断したため、CLI自体の正常終了コードは得られていません。
+履歴を再読取りし、#16までの16件と、#17の新RPC 2件が未作成であることを確認しました。
+#17のSHA-256は前回記録と一致しています。#17は未適用で、候補commit・push・配備・CI・
+検証Eventの操作は未実施です。
+
+DB接続が可能な通常のPowerShellで再確認する場合は、次のコマンドで対象を固定します。
+適用候補が `20261127141022_live_timetable_public_view_management.sql` の1件で
+`DryRunExitCode=0` の場合に、次の適用順へ進みます。
+
+```powershell
+Set-Location -LiteralPath 'C:\Users\shun0\acappella-TT'
+if ((Get-Content -Raw -LiteralPath 'supabase/.temp/project-ref').Trim() -cne 'sqrbioyjhxoehbmacujf') {
+  throw 'Unexpected linked Supabase project'
+}
+$candidate = 'supabase/migrations/20261127141022_live_timetable_public_view_management.sql'
+if ((Get-FileHash -Algorithm SHA256 -LiteralPath $candidate).Hash -ne '1360cc95b17e4d664146dbfb7520805f26e153b53a66e6bad88134016f470af9') {
+  throw 'Unexpected migration hash'
+}
+supabase --version
+supabase db push --linked --dry-run
+"DryRunExitCode=$LASTEXITCODE"
+```
+
+### 2026-12-02 JSTの本人dry-runと回線確認
+
+本人のPowerShellで、専用Project `sqrbioyjhxoehbmacujf`、CLI `2.120.0`、
+#17のSHA-256 `1360cc95b17e4d664146dbfb7520805f26e153b53a66e6bad88134016f470af9` の
+照合を通過し、適用候補1件と `DryRunExitCode=0` を確認したとの報告がありました。
+成功時のCLIの接続ホスト・認証経路全体・正確な実行時刻は未確認です。以前の接続失敗と
+`SQLSTATE 28P01` は履歴として残し、成功時はDBパスワードを非表示入力する手順を使って
+いません。以前入力したパスワードについては未検証です。
+
+本人のDashboard表示ではSession Poolerは `aws-0-ap-northeast-1.pooler.supabase.com:5432`
+（DB `postgres`、ユーザー `postgres.sqrbioyjhxoehbmacujf`）です。同じPCから同じ
+Host・Portへの `Test-NetConnection` はeduroamとmeijoでFalse、スマホのテザリングでTrue。
+テザリングで上記dry-runが成功しました。学校側の具体的な遮断原因は未確定です。
+Codexの実行環境からのTCP到達性は別途確認します。
+
+### 再開後の適用順
+
+1. 対象Project、候補コードの版、現在のmigration履歴とcatalogを照合します。依存順は
+   `20261019154519_live_timetable_state_foundation.sql`（#15）、
+   `20261021050414_live_timetable_operator_ui.sql`（#16）、
+   `20261127141022_live_timetable_public_view_management.sql`（#17）です。
+   専用Projectで#16までの一致を確認できた場合、今回の適用対象は#17の1件です。
+2. 履歴を照合し、`supabase db push --linked --dry-run` の候補が#17のみで正常終了したら、
+   今回の対象差分を明示してローカルcommitに固定します。pushの前にcommitとSQLのハッシュを
+   照合してから、`supabase db push --linked` でその#17を1回適用します。
+   履歴・新RPCの実効権限・旧RPCとの互換性を確認してから対象ブランチへpushします。
+   履歴の欠落、順序違い、出力に想定外のmigrationがある場合は適用前に停止します。
+3. 既存のGit連携による専用Vercel PreviewのREADYと必須CIを確認します。新しい運営画面は#17の
+   認可readを使用します。既存の運営Previewは従来のRPCで動作します。配布候補の
+   Preview URLがVercelログインを求めず開けることを、セッションのない端末で確認します。
+
+### 合成イベントを使う通し確認
+
+1. 専用WorkspaceのOwnerで、共有可能な合成データだけをCloud保存し、Live投影を作成します。
+   Live進行をONにし、「閲覧公開」は非公開、URLコピーは無効であることを確認します。
+2. 「閲覧公開を開始」の確認文で、全開催日・全Stage、APIに含まれるSection名・予定時刻、
+   URLの転送先も閲覧できることを確認します。開始後、認可付き再取得で「公開中」となった
+   時点でURLをコピーし、別の未ログインのスマホで開きます。
+3. Ownerまたは割当済み担当者が演目を開始・終了します。匿名画面でそのStageの現在／次の枠、
+   実開始・実終了が次の成功した再取得で反映されることを確認します。
+   検証時の反映時間と想定人数での応答状況も記録します。
+4. Ownerが「閲覧公開を停止」を操作します。匿名側の開いているページと直開きの両方で
+   「公開中のLive TTが見つかりません」となり、進行と割当が維持されることを確認します。
+5. 明示的に再公開して同じURLを確認します。Live進行OFFで閲覧公開も停止し、進行を再び
+   ONにするだけでは匿名から見えないことを同じURLで確認します。試験終了時は合成Eventの
+   公開と進行をOFFにし、試験で追加した担当割当だけを解除します。

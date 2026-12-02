@@ -33,6 +33,7 @@ const LATER_VERSIONS = {
   cloudV2AtomicCutover: '20261015100000',
   liveTimetableFoundation: '20261019154519',
   liveTimetableOperatorUi: '20261021050414',
+  liveTimetablePublicViewManagement: '20261127141022',
 }
 
 const createInspection = ({
@@ -128,6 +129,8 @@ const createInspection = ({
         applied.has(LATER_VERSIONS.liveTimetableFoundation),
       liveTimetableOperatorUiContract:
         applied.has(LATER_VERSIONS.liveTimetableOperatorUi),
+      liveTimetablePublicViewManagementContract:
+        applied.has(LATER_VERSIONS.liveTimetablePublicViewManagement),
     },
     cloudData: {
       rowCount: cloudEventsExists ? 1 : 0,
@@ -461,6 +464,21 @@ test('Live TT operator UI契約はmigration historyとcatalogの不一致をfail
   const prematureContract = createInspection({ versions: beforeOperatorUi })
   prematureContract.laterSchema.liveTimetableOperatorUiContract = true
   assert.equal(analyzeCloudEventMigrationInspection(prematureContract).kind, 'unknown')
+})
+
+test('Live閲覧公開管理の履歴とcatalogの不一致を拒否する', () => {
+  const versions = createKnownVersions(NEW_CLOUD_EVENT_MIGRATION_VERSION)
+  const applied = createInspection({ versions })
+  assert.equal(analyzeCloudEventMigrationInspection(applied).kind, 'new-only')
+  applied.laterSchema.liveTimetablePublicViewManagementContract = false
+  assert.match(analyzeCloudEventMigrationInspection(applied).mismatches.join('\n'),
+    /liveTimetablePublicViewManagementContract\/history/)
+  const previous = createInspection({
+    versions: versions.filter(version => version !== LATER_VERSIONS.liveTimetablePublicViewManagement),
+  })
+  assert.equal(analyzeCloudEventMigrationInspection(previous).kind, 'new-only')
+  previous.laterSchema.liveTimetablePublicViewManagementContract = true
+  assert.equal(analyzeCloudEventMigrationInspection(previous).kind, 'unknown')
 })
 
 test('Cloud Eventのbrowser/PUBLIC実効table・column権限とcatalog不明を個別に拒否する', () => {

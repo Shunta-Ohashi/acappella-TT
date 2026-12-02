@@ -1,6 +1,7 @@
 import type {
   AuthorizedLiveTimetable,
   LiveTimetableStageView,
+  LiveTimetableWithPublicView,
 } from './liveTimetableRepository.ts'
 import {
   isPostgresBigintGeneration,
@@ -307,6 +308,18 @@ export const canApplyLiveRead = ({
 export const createPostMutationReadBarrier = (
   latestStartedReadSequence: number,
 ): number => latestStartedReadSequence + 1
+
+export const getLivePublicViewControls = (
+  live: LiveTimetableWithPublicView | undefined,
+  verified: boolean,
+) => {
+  if (!live?.canManage || live.publicViewEnabled === null) return undefined
+  return {
+    status: verified ? (live.publicViewEnabled ? 'published' : 'unpublished') : 'checking',
+    canToggle: verified && (live.isPublished || live.publicViewEnabled),
+    canCopy: verified && live.isPublished && live.publicViewEnabled,
+  } as const
+}
 
 export const getLivePollingDelay = (
   consecutiveFailures: number,

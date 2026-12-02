@@ -7,6 +7,7 @@ import {
   createSupabaseLiveTimetableGateway,
   parseAuthorizedLiveTimetable,
   parseLiveTimetableDiscovery,
+  parseLiveTimetableWithPublicView,
   parseLiveTimetableOperatorCandidates,
   parsePublicLiveTimetable,
 } from '../src/live/liveTimetableRepository.ts'
@@ -15,8 +16,10 @@ import {
   createLiveTimetableHash,
   createLiveTimetableRouteInstanceKey,
   createLocalAppReturnUrl,
+  createPublicLiveTimetableUrl,
   resolveRetainedEditorAccountGuardDecision,
   resolveLiveTimetableHash,
+  resolvePublicLiveTimetableRoute,
   shouldKeepCloudEditorMounted,
 } from '../src/live/liveTimetableRouting.ts'
 import { formatLiveTimetableTimestamp } from '../src/live/liveTimetablePresentation.ts'
@@ -38,6 +41,7 @@ import {
   createLiveTimetableScopeKey,
   describeLiveStageManagementTarget,
   getLivePollingDelay,
+  getLivePublicViewControls,
   isLiveEntryTransitionReconciled,
   isLiveOperatorMutationReconciled,
   isLiveStateStale,
@@ -132,6 +136,108 @@ const createAuthorizedRpcValue = options => {
     stages,
   }
 }
+
+test('Owner公開管理のreadは既存DTOと公開状態をまとめて検証する', async () => {
+  const revision = '9007199254740993'
+  const timetable = createAuthorizedRpcValue({ role: 'owner', canOperate: true, managementRevision: revision })
+  const wrapper = { timetable, publicViewEnabled: true }
+  assert.equal(parseAuthorizedLiveTimetable(wrapper), undefined)
+  assert.equal(parseAuthorizedLiveTimetable(timetable).managementRevision, revision)
+  assert.equal(parseLiveTimetableWithPublicView(wrapper).publicViewEnabled, true)
+  assert.equal(parseLiveTimetableWithPublicView({ ...wrapper, publicViewEnabled: null }), undefined)
+  const inactive = { ...timetable, live: { ...timetable.live, isPublished: false } }
+  assert.equal(parseLiveTimetableWithPublicView({ timetable: inactive, publicViewEnabled: true }), undefined)
+  const viewer = createAuthorizedRpcValue({ role: 'viewer' })
+  assert.equal(parseLiveTimetableWithPublicView({ timetable: viewer, publicViewEnabled: false }), undefined)
+  assert.equal(parseLiveTimetableWithPublicView({ timetable: viewer, publicViewEnabled: null }).role, 'viewer')
+
+  const { signal } = new AbortController()
+  const repository = createLiveTimetableRepository({
+    async loadAuthorizedWithPublicView(id, actualSignal) {
+      assert.equal(actualSignal, signal)
+      return { data: wrapper, error: null }
+    },
+  })
+  assert.equal((await repository.loadAuthorizedWithPublicView(liveId, signal)).value.publicViewEnabled, true)
+  const otherLive = '10000000-0000-0000-0000-000000000008'
+  assert.equal((await repository.loadAuthorizedWithPublicView(otherLive, signal)).error.code, 'INVALID_RESPONSE')
+})
+
+test('公開切替RPCは既存の進行RPCと別の応答契約を使い、revisionを文字列で送る', async () => {
+  const revision = '9007199254740993'
+  const nextRevision = '9007199254740994'
+  const sent = []
+  let reply = {
+    data: { status: 'ok', liveId, isPublished: true, publicViewEnabled: true,
+      managementRevision: nextRevision, projectionVersion: '1' },
+    error: null,
+  }
+  const repository = createLiveTimetableRepository(createSupabaseLiveTimetableGateway({
+    async rpc(name, args) {
+      sent.push([name, args])
+      return reply
+    },
+  }))
+  assert.equal((await repository.setPublicViewEnabled(liveId, 1, true)).error.code, 'INVALID_ARGUMENT')
+  assert.equal((await repository.setPublicViewEnabled(liveId, revision, true)).ok, true)
+  assert.deepEqual(sent, [['set_live_timetable_public_view', {
+    p_live_id: liveId, p_expected_management_revision: revision, p_enabled: true,
+  }]])
+  assert.equal((await repository.setPublication(liveId, revision, true)).error.code, 'INVALID_RESPONSE')
+  const { publicViewEnabled, ...legacyResponse } = reply.data
+  reply = { data: legacyResponse, error: null }
+  assert.equal((await repository.setPublication(liveId, revision, true)).ok, true)
+  assert.equal((await repository.setPublicViewEnabled(liveId, revision, true)).error.code, 'INVALID_RESPONSE')
+  reply = { data: { ...legacyResponse, publicViewEnabled, managementRevision: '9007199254740992' }, error: null }
+  assert.equal((await repository.setPublicViewEnabled(liveId, revision, true)).error.code, 'INVALID_RESPONSE')
+  reply = { data: null, error: { code: '40001' } }
+  assert.equal((await repository.setPublicViewEnabled(liveId, revision, true)).error.code, 'REVISION_CONFLICT')
+})
+
+test('公開管理は再取得失敗・結果未確定・古いscopeでは状態を確認済みにしない', () => {
+  const live = { ...createLive({ role: 'owner', canOperate: true }), publicViewEnabled: true }
+  assert.deepEqual(getLivePublicViewControls(live, false), {
+    status: 'checking', canToggle: false, canCopy: false,
+  })
+  assert.deepEqual(getLivePublicViewControls(live, true), {
+    status: 'published', canToggle: true, canCopy: true,
+  })
+  const stopped = { ...live, isPublished: false, publicViewEnabled: false }
+  assert.deepEqual(getLivePublicViewControls(stopped, true), {
+    status: 'unpublished', canToggle: false, canCopy: false,
+  })
+  assert.equal(getLivePublicViewControls({ ...live, canManage: false, publicViewEnabled: null }, true), undefined)
+
+  const barrier = createPostMutationReadBarrier(4)
+  const scope = { userId, workspaceId, workspaceVisitId: 'visit-1', eventId: 'event-a', liveId }
+  const scopeKey = createLiveTimetableScopeKey(scope)
+  const read = {
+    token: { scopeKey, sequence: 4 }, activeScopeKey: scopeKey,
+    latestAppliedSequence: 4, minimumRequiredSequence: barrier, current: live, incoming: live,
+  }
+  assert.equal(canApplyLiveRead(read), false)
+  for (const previous of [
+    { ...scope, userId: 'previous-user' },
+    { ...scope, workspaceVisitId: 'previous-visit' },
+    { ...scope, workspaceId: 'previous-workspace' },
+    { ...scope, eventId: 'previous-event' },
+  ]) {
+    assert.equal(canApplyLiveRead({
+      ...read, token: { scopeKey: createLiveTimetableScopeKey(previous), sequence: 5 },
+    }), false)
+  }
+  assert.equal(canApplyLiveRead({ ...read, token: { scopeKey, sequence: 5 } }), true)
+})
+
+test('Ownerがコピーする閲覧URLは既存の公開routeで同じIDを解決する', () => {
+  const publicId = 'abcdef10-0000-4000-8000-000000000001'
+  const url = createPublicLiveTimetableUrl('https://preview.example', publicId.toUpperCase())
+  assert.equal(url, `https://preview.example/?view=live#${publicId}`)
+  assert.equal(createPublicLiveTimetableUrl('https://preview.example', 'invalid'), undefined)
+  const location = new URL(url)
+  assert.deepEqual(resolvePublicLiveTimetableRoute(location.search, location.hash),
+    { kind: 'public-live', publicId })
+})
 
 const createPublicRpcValue = options => {
   const value = structuredClone(createLive(options))

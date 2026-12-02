@@ -10,11 +10,11 @@ import { useOptionalCloudWorkspace } from '../cloud/useCloudWorkspace.ts'
 import { formatMinuteAsLocalTime } from '../domain/timeline.ts'
 import {
   createSupabaseLiveTimetableRepository,
-  type AuthorizedLiveTimetable,
   type LiveTimetableEntryView,
   type LiveTimetableOperatorCandidate,
   type LiveTimetableRepositoryError,
   type LiveTimetableStageView,
+  type LiveTimetableWithPublicView,
 } from '../live/liveTimetableRepository.ts'
 import {
   LIVE_TIMETABLE_REALTIME_COLUMNS,
@@ -30,6 +30,7 @@ import {
   createLiveTimetableScopeKey,
   describeLiveStageManagementTarget,
   getLivePollingDelay,
+  getLivePublicViewControls,
   isLiveEntryTransitionReconciled,
   isLiveOperatorMutationReconciled,
   isLiveStateStale,
@@ -41,9 +42,10 @@ import {
   type LiveMutationReconciliation,
   type LiveOperatorCandidateReadToken,
 } from '../live/liveTimetableSync.ts'
-import type {
-  RetainedEditorAccountAction,
-  RetainedEditorAccountGuardDecision,
+import {
+  createPublicLiveTimetableUrl,
+  type RetainedEditorAccountAction,
+  type RetainedEditorAccountGuardDecision,
 } from '../live/liveTimetableRouting.ts'
 import { formatLiveTimetableTimestamp } from '../live/liveTimetablePresentation.ts'
 import './LiveTimetableOperatorPage.css'
@@ -78,7 +80,7 @@ const describeEntry = (entry: LiveTimetableEntryView): string =>
 const describeRepositoryError = (error: LiveTimetableRepositoryError): string => {
   switch (error.code) {
     case 'REVISION_CONFLICT':
-      return '別の端末で更新されました。最新状態を再取得しました。'
+      return '別の端末で更新されました。最新状態を再取得します。'
     case 'STATE_CONFLICT':
       return '現在の進行状態ではこの操作を実行できません。最新状態を確認してください。'
     case 'ACCESS_DENIED':
@@ -177,8 +179,8 @@ function LiveTimetableOperatorWorkspace({
     name: string
     revision: string
   }>()
-  const [live, setLive] = useState<AuthorizedLiveTimetable>()
-  const liveRef = useRef<AuthorizedLiveTimetable | undefined>(undefined)
+  const [live, setLive] = useState<LiveTimetableWithPublicView>()
+  const liveRef = useRef<LiveTimetableWithPublicView | undefined>(undefined)
   const [initializing, setInitializing] = useState(true)
   const [pageError, setPageError] = useState('')
   const [feedback, setFeedback] = useState<{
@@ -233,6 +235,8 @@ function LiveTimetableOperatorWorkspace({
   const requestSequenceRef = useRef(0)
   const latestAppliedSequenceRef = useRef(0)
   const freshnessRequiredSequenceRef = useRef(0)
+  const publicViewVerifiedRef = useRef(false)
+  const [publicViewVerified, setPublicViewVerified] = useState(false)
   const inFlightReadRef = useRef<Promise<void> | null>(null)
   const activeReadControllerRef = useRef<AbortController | undefined>(undefined)
   const pendingReadRef = useRef(false)
@@ -348,11 +352,13 @@ function LiveTimetableOperatorWorkspace({
     }
     const controller = new AbortController()
     activeReadControllerRef.current = controller
+    publicViewVerifiedRef.current = false
+    setPublicViewVerified(false)
     let retryWithBackoff = false
     const operation = (async () => {
       const outcome = await runLiveAuthorizedReadWithDeadline({
         controller,
-        read: signal => liveRepository.loadAuthorized(liveId, signal),
+        read: signal => liveRepository.loadAuthorizedWithPublicView(liveId, signal),
       })
       if (token.scopeKey !== activeScopeKeyRef.current) return
       if (outcome.status === 'aborted') return
@@ -380,6 +386,13 @@ function LiveTimetableOperatorWorkspace({
         }
         return
       }
+      if (result.value.workspaceId !== cloud.workspace.id.toLowerCase() ||
+        result.value.eventId !== eventId) {
+        retryWithBackoff = true
+        setConsecutiveFailures(count => count + 1)
+        setPageError('対象イベントのLive TT応答を確認できません。')
+        return
+      }
 
       const current = liveRef.current
       if (!canApplyLiveRead({
@@ -394,6 +407,8 @@ function LiveTimetableOperatorWorkspace({
       latestAppliedSequenceRef.current = token.sequence
       liveRef.current = result.value
       setLive(result.value)
+      publicViewVerifiedRef.current = true
+      setPublicViewVerified(true)
       setPageError('')
       const synchronizedAt = Date.now()
       lastSynchronizedAtRef.current = synchronizedAt
@@ -433,7 +448,7 @@ function LiveTimetableOperatorWorkspace({
         }
       }
     }
-  }, [liveId, liveRepository])
+  }, [cloud.workspace.id, eventId, liveId, liveRepository])
 
   useEffect(() => {
     refreshRef.current = refresh
@@ -691,6 +706,9 @@ function LiveTimetableOperatorWorkspace({
     (!candidatesAreCurrent || candidateLoading)
   const mutationBlocked = mutationPending || freshnessVerificationPending ||
     mutationReconciliationPending
+  const publicViewControls = getLivePublicViewControls(
+    live, publicViewVerified && !mutationBlocked && !stale && navigator.onLine,
+  )
   const orderedDays = live ? [...live.eventDays].sort((left, right) =>
     left.position - right.position) : []
   const effectiveDayId = orderedDays.some(day =>
@@ -733,8 +751,8 @@ function LiveTimetableOperatorWorkspace({
   }: {
     expectedScopeKey: string
     expectedLiveId: string
-    authorized: (current: AuthorizedLiveTimetable) => boolean
-  }): AuthorizedLiveTimetable | undefined => {
+    authorized: (current: LiveTimetableWithPublicView) => boolean
+  }): LiveTimetableWithPublicView | undefined => {
     const current = liveRef.current
     const allowed = canDispatchConfirmedLiveMutation({
       online: navigator.onLine,
@@ -773,7 +791,7 @@ function LiveTimetableOperatorWorkspace({
       ok: false
       error: LiveTimetableRepositoryError
     }) => void,
-    confirms?: (current: AuthorizedLiveTimetable) => boolean,
+    confirms?: LiveMutationReconciliation['confirms'],
   ) => {
     if (mutationPendingRef.current || mutationReconciliationRef.current) return
     const capturedScope = activeScopeKeyRef.current
@@ -808,7 +826,7 @@ function LiveTimetableOperatorWorkspace({
         setFreshnessVerificationPending(true)
         setFeedback({
           kind: 'error',
-          message: '操作の結果を確定できません。自動再送はせず、最新状態で反映済みと確認できるまで新しい操作を停止します。',
+          message: '操作の結果を確定できません。操作の自動再送は行わず、対象の状態を確認できるまで新しい操作を停止します。',
         })
         void refreshRef.current('mutation-timeout-reconciliation')
         return
@@ -909,7 +927,7 @@ function LiveTimetableOperatorWorkspace({
     const expectedScopeKey = activeScopeKeyRef.current
     const expectedLiveId = live.liveId
     const description = enabled ? 'Live進行を有効にしますか？' :
-      'Live進行を無効にしますか？ 進行記録は保持されます。'
+      'Live進行を無効にしますか？ 閲覧公開も停止します。進行記録と担当割当は保持されます。'
     if (!window.confirm(description)) return
     const current = getConfirmedMutationLive({
       expectedScopeKey,
@@ -929,6 +947,55 @@ function LiveTimetableOperatorWorkspace({
       candidate => candidate.isPublished === enabled &&
         BigInt(candidate.managementRevision) > BigInt(current.managementRevision),
     )
+  }
+
+  const setPublicViewEnabled = async (enabled: boolean) => {
+    if (!live || !publicViewControls?.canToggle) return
+    const expectedScopeKey = activeScopeKeyRef.current
+    const description = enabled
+      ? [
+          'このイベントの閲覧公開を開始しますか？',
+          '全開催日・全Stageが公開されます。API応答にはSection名・予定時刻も含まれます。',
+          'URLを知る人は、転送先も含めてログインなしで閲覧できます。',
+        ].join('\n\n')
+      : '閲覧公開を停止しますか？ Live進行、進行記録、担当割当は保持されます。'
+    if (!window.confirm(description)) return
+    const current = getConfirmedMutationLive({
+      expectedScopeKey,
+      expectedLiveId: live.liveId,
+      authorized: candidate =>
+        getLivePublicViewControls(candidate, publicViewVerifiedRef.current)?.canToggle === true &&
+        candidate.publicViewEnabled !== enabled &&
+        candidate.projectionVersion === live.projectionVersion &&
+        candidate.managementRevision === live.managementRevision,
+    })
+    if (!current) return
+    await runMutation(
+      () => liveRepository.setPublicViewEnabled(current.liveId, current.managementRevision, enabled),
+      '閲覧公開の更新応答を受け取りました。最新状態は再取得した結果に表示します。',
+      undefined,
+      candidate => candidate.canManage &&
+        BigInt(candidate.managementRevision) > BigInt(current.managementRevision),
+    )
+  }
+
+  const copyPublicViewUrl = async () => {
+    if (!live || !publicViewControls?.canCopy) return
+    const expectedScopeKey = activeScopeKeyRef.current
+    const current = getConfirmedMutationLive({
+      expectedScopeKey,
+      expectedLiveId: live.liveId,
+      authorized: candidate =>
+        getLivePublicViewControls(candidate, publicViewVerifiedRef.current)?.canCopy === true,
+    })
+    if (!current) return
+    const url = createPublicLiveTimetableUrl(window.location.origin, current.publicId)
+    if (!url) return
+    const copy = await navigator.clipboard?.writeText(url).then(() => true, () => false)
+    if (!componentMountedRef.current || expectedScopeKey !== activeScopeKeyRef.current) return
+    setFeedback(copy
+      ? { kind: 'success', message: '閲覧URLをコピーしました。' }
+      : { kind: 'error', message: '閲覧URLをコピーできませんでした。クリップボードの権限を確認してください。' })
   }
 
   const transitionEntry = async (
@@ -1276,8 +1343,39 @@ function LiveTimetableOperatorWorkspace({
                   {live.isPublished ? 'Live進行を無効化' : 'Live進行を有効化'}
                 </button>
               )}
-              <p>匿名一般公開はこの画面から有効化されません。</p>
             </section>
+            {publicViewControls && (
+              <section className="live-operator-management live-operator-public-view" aria-labelledby="live-public-view-title">
+                <div className="live-operator-public-view-heading">
+                  <h2 id="live-public-view-title">閲覧公開</h2>
+                  <strong>
+                    {publicViewControls.status === 'published' ? '公開中'
+                      : publicViewControls.status === 'unpublished' ? '非公開' : '確認中'}
+                  </strong>
+                </div>
+                <p>{live.isPublished
+                  ? '公開中はURLを知る人がログインなしで閲覧できます。'
+                  : 'Live進行を有効にすると閲覧公開を開始できます。'}</p>
+                <div className="live-operator-public-view-actions">
+                  <button
+                    type="button"
+                    className={live.publicViewEnabled ? 'secondary-button' : 'primary-button'}
+                    disabled={!publicViewControls.canToggle}
+                    onClick={() => void setPublicViewEnabled(!live.publicViewEnabled)}
+                  >
+                    {live.publicViewEnabled ? '閲覧公開を停止' : '閲覧公開を開始'}
+                  </button>
+                  <button
+                    type="button"
+                    className="secondary-button"
+                    disabled={!publicViewControls.canCopy}
+                    onClick={() => void copyPublicViewUrl()}
+                  >
+                    閲覧URLをコピー
+                  </button>
+                </div>
+              </section>
+            )}
 
             {selectedDay && selectedStage ? (
               <>

@@ -1,6 +1,7 @@
 import type { SupabaseClient } from '@supabase/supabase-js'
 import { isRecord } from '../persistence/persistenceValidation.ts'
 import { isPostgresBigintGeneration } from '../cloud/cloudGeneration.ts'
+import { normalizeLiveTimetableUuid as normalizeUuid } from './liveTimetableId.ts'
 import { parseLiveTimetableSourceRevision } from './liveTimetableSourceRevision.ts'
 
 export type LiveTimetableProgressStatus =
@@ -79,6 +80,10 @@ export interface AuthorizedLiveTimetable {
   stages: LiveTimetableStageView[]
 }
 
+export interface LiveTimetableWithPublicView extends AuthorizedLiveTimetable {
+  publicViewEnabled: boolean | null
+}
+
 export interface PublicLiveTimetable {
   publicId: string
   eventName: string
@@ -151,7 +156,11 @@ export interface LiveTimetableDatabaseGateway {
     liveId: string,
     signal?: AbortSignal,
   ) => Promise<LiveTimetableDatabaseResult<unknown>>
-  loadPublic: (publicId: string) => Promise<LiveTimetableDatabaseResult<unknown>>
+  loadAuthorizedWithPublicView: LiveTimetableDatabaseGateway['loadAuthorized']
+  loadPublic: (
+    publicId: string,
+    signal?: AbortSignal,
+  ) => Promise<LiveTimetableDatabaseResult<unknown>>
   findForEvent: (input: {
     workspaceId: string
     eventId: string
@@ -164,6 +173,11 @@ export interface LiveTimetableDatabaseGateway {
     liveId: string
     expectedManagementRevision: string
     published: boolean
+  }) => Promise<LiveTimetableDatabaseResult<unknown>>
+  setPublicViewEnabled: (input: {
+    liveId: string
+    expectedManagementRevision: string
+    enabled: boolean
   }) => Promise<LiveTimetableDatabaseResult<unknown>>
   setStageOperator: (input: {
     liveId: string
@@ -195,8 +209,13 @@ export interface LiveTimetableRepository {
     liveId: string,
     signal?: AbortSignal,
   ) => Promise<LiveTimetableRepositoryResult<AuthorizedLiveTimetable>>
+  loadAuthorizedWithPublicView: (
+    liveId: string,
+    signal?: AbortSignal,
+  ) => Promise<LiveTimetableRepositoryResult<LiveTimetableWithPublicView>>
   loadPublic: (
     publicId: string,
+    signal?: AbortSignal,
   ) => Promise<LiveTimetableRepositoryResult<PublicLiveTimetable>>
   findForEvent: (
     workspaceId: string,
@@ -211,6 +230,11 @@ export interface LiveTimetableRepository {
     liveId: string,
     expectedManagementRevision: string,
     published: boolean,
+  ) => Promise<LiveTimetableRepositoryResult<unknown>>
+  setPublicViewEnabled: (
+    liveId: string,
+    expectedManagementRevision: string,
+    enabled: boolean,
   ) => Promise<LiveTimetableRepositoryResult<unknown>>
   setStageOperator: (
     liveId: string,
@@ -241,16 +265,9 @@ export interface LiveTimetableRepository {
   ) => Promise<LiveTimetableRepositoryResult<unknown>>
 }
 
-const uuidPattern =
-  /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/iu
 const fingerprintPattern = /^[0-9a-f]{64}$/u
 const localDatePattern = /^\d{4}-\d{2}-\d{2}$/u
 const localTimePattern = /^(?:[01][0-9]|2[0-3]):[0-5][0-9]$/u
-
-const normalizeUuid = (value: unknown): string | undefined =>
-  typeof value === 'string' && uuidPattern.test(value)
-    ? value.toLowerCase()
-    : undefined
 
 const isNonEmptyString = (value: unknown): value is string =>
   typeof value === 'string' && value.trim().length > 0
@@ -649,6 +666,18 @@ export const parseAuthorizedLiveTimetable = (
   }
 }
 
+export const parseLiveTimetableWithPublicView = (
+  value: unknown,
+): LiveTimetableWithPublicView | undefined => {
+  if (!isRecord(value) || !hasOnlyKeys(value, ['timetable', 'publicViewEnabled'])) return undefined
+  const timetable = parseAuthorizedLiveTimetable(value.timetable)
+  const enabled = value.publicViewEnabled
+  if (!timetable || (enabled !== null && typeof enabled !== 'boolean') ||
+    timetable.canManage !== (typeof enabled === 'boolean') ||
+    (enabled === true && !timetable.isPublished)) return undefined
+  return { ...timetable, publicViewEnabled: enabled }
+}
+
 export const parsePublicLiveTimetable = (
   value: unknown,
 ): PublicLiveTimetable | undefined => {
@@ -861,6 +890,21 @@ const parsePublicationMutationResponse = (
   ? value
   : undefined
 
+const parsePublicViewMutationResponse = (
+  value: unknown,
+  liveId: string,
+  expectedManagementRevision: string,
+  enabled: boolean,
+): unknown | undefined => {
+  if (!isRecord(value) || typeof value.isPublished !== 'boolean' ||
+    value.publicViewEnabled !== enabled || (enabled && !value.isPublished)) return undefined
+  const { publicViewEnabled, ...publication } = value
+  if (!parsePublicationMutationResponse(publication, liveId, value.isPublished) ||
+    !isPositiveRevision(publication.managementRevision) ||
+    BigInt(publication.managementRevision) < BigInt(expectedManagementRevision)) return undefined
+  return { ...publication, publicViewEnabled }
+}
+
 const parseOperatorMutationResponse = (
   value: unknown,
   liveId: string,
@@ -982,11 +1026,26 @@ export const createLiveTimetableRepository = (
     }
   },
 
-  async loadPublic(publicId) {
+  async loadAuthorizedWithPublicView(liveId, signal) {
+    const normalized = normalizeUuid(liveId)
+    if (!normalized) return errorResult('INVALID_ARGUMENT', 'Live IDが正しくありません。')
+    try {
+      const result = await gateway.loadAuthorizedWithPublicView(normalized, signal)
+      if (result.error) return databaseFailure(result.error)
+      const parsed = parseLiveTimetableWithPublicView(result.data)
+      return parsed?.liveId === normalized
+        ? { ok: true, value: parsed }
+        : errorResult('INVALID_RESPONSE', '閲覧公開状態を検証できません。')
+    } catch {
+      return databaseFailure({})
+    }
+  },
+
+  async loadPublic(publicId, signal) {
     const normalized = normalizeUuid(publicId)
     if (!normalized) return errorResult('INVALID_ARGUMENT', '公開IDが正しくありません。')
     try {
-      const result = await gateway.loadPublic(normalized)
+      const result = await gateway.loadPublic(normalized, signal)
       if (result.error) return databaseFailure(result.error)
       if (result.data === null) {
         return errorResult('NOT_FOUND', '公開中のLive TTが見つかりません。')
@@ -1064,6 +1123,29 @@ export const createLiveTimetableRepository = (
       return parsed
         ? { ok: true, value: parsed }
         : errorResult('INVALID_RESPONSE', '公開状態変更結果を検証できません。')
+    } catch {
+      return databaseFailure({})
+    }
+  },
+
+  async setPublicViewEnabled(liveId, expectedManagementRevision, enabled) {
+    const normalized = normalizeUuid(liveId)
+    if (!normalized || !isPositiveRevision(expectedManagementRevision) || typeof enabled !== 'boolean') {
+      return errorResult('INVALID_ARGUMENT', '閲覧公開変更の引数が正しくありません。')
+    }
+    try {
+      const result = await gateway.setPublicViewEnabled({
+        liveId: normalized,
+        expectedManagementRevision,
+        enabled,
+      })
+      if (result.error) return databaseFailure(result.error)
+      const parsed = parsePublicViewMutationResponse(
+        result.data, normalized, expectedManagementRevision, enabled,
+      )
+      return parsed
+        ? { ok: true, value: parsed }
+        : errorResult('INVALID_RESPONSE', '閲覧公開の変更結果を検証できません。')
     } catch {
       return databaseFailure({})
     }
@@ -1222,10 +1304,22 @@ export const createSupabaseLiveTimetableGateway = (
       : await request
     return { data: result.data, error: result.error }
   },
-  async loadPublic(publicId) {
-    const result = await client.rpc('load_live_timetable_public', {
+  async loadAuthorizedWithPublicView(liveId, signal) {
+    const request = client.rpc('load_live_timetable_authorized_with_public_view', {
+      p_live_id: liveId,
+    })
+    const result = signal ? await request.abortSignal(signal) : await request
+    return { data: result.data, error: result.error }
+  },
+  async loadPublic(publicId, signal) {
+    const request = client.rpc('load_live_timetable_public', {
       p_public_id: publicId,
     })
+    const result = signal ? await request.abortSignal(signal) : await request
+    // PostgREST reports an unparseable 2xx body as an error with its HTTP status.
+    if (result.error && result.status >= 200 && result.status < 300) {
+      return { data: null, error: { code: 'INVALID_RESPONSE' } }
+    }
     return { data: result.data, error: result.error }
   },
   async findForEvent(input, signal) {
@@ -1252,6 +1346,14 @@ export const createSupabaseLiveTimetableGateway = (
       p_live_id: input.liveId,
       p_expected_management_revision: input.expectedManagementRevision,
       p_published: input.published,
+    })
+    return { data: result.data, error: result.error }
+  },
+  async setPublicViewEnabled(input) {
+    const result = await client.rpc('set_live_timetable_public_view', {
+      p_live_id: input.liveId,
+      p_expected_management_revision: input.expectedManagementRevision,
+      p_enabled: input.enabled,
     })
     return { data: result.data, error: result.error }
   },

@@ -3208,6 +3208,30 @@ later_schema as (
             direct_role.oid, internal_function.oid, 'EXECUTE'
           )
       )
+  ) || jsonb_build_object(
+    'liveTimetablePublicViewManagementContract',
+      (select count(*) = 3 and bool_and(
+          proc.prosecdef and proc.provolatile = 'v'
+          and proc.prorettype = 'jsonb'::regtype
+          and coalesce(array_to_string(proc.proconfig, ',') in ('search_path=""', 'search_path='), false)
+          and has_function_privilege(authenticated_role.oid, proc.oid, 'EXECUTE') = expected.signed_in
+          and not has_function_privilege(anon_role.oid, proc.oid, 'EXECUTE')
+          and not has_function_privilege(service_role.oid, proc.oid, 'EXECUTE')
+        )
+        from (values
+          ('public.load_live_timetable_authorized_with_public_view(uuid)', true),
+          ('public.set_live_timetable_public_view(uuid,text,boolean)', true),
+          ('public.update_live_timetable_visibility(uuid,text,boolean,boolean)', false)
+        ) as expected(signature, signed_in)
+        join pg_catalog.pg_proc as proc
+          on proc.oid = to_regprocedure(expected.signature)
+        cross join authenticated_role
+        cross join anon_role
+        cross join service_role
+      )
+      and coalesce((select lower(proc.prosrc) like '%update_live_timetable_visibility%publicviewenabled%'
+        from pg_catalog.pg_proc as proc
+        where proc.oid = to_regprocedure('public.set_live_timetable_publication(uuid,text,boolean)')), false)
   ) as value
 )
 select jsonb_build_object(

@@ -22,6 +22,7 @@ const LATER_MIGRATIONS = {
   cloudV2AtomicCutover: '20261015100000',
   liveTimetableFoundation: '20261019154519',
   liveTimetableOperatorUi: '20261021050414',
+  liveTimetablePublicViewManagement: '20261127141022',
 }
 
 const LATER_MIGRATION_VERSIONS = Object.values(LATER_MIGRATIONS)
@@ -130,6 +131,7 @@ export const REQUIRED_LATER_SCHEMA_CHECKS = [
   'cloudV2AtomicCutoverContract',
   'liveTimetableFoundationContract',
   'liveTimetableOperatorUiContract',
+  'liveTimetablePublicViewManagementContract',
 ]
 
 const isRecord = value =>
@@ -399,6 +401,12 @@ export const analyzeCloudEventMigrationInspection = inspection => {
       inspection.laterSchema.liveTimetableOperatorUiContract,
       laterApplied.liveTimetableOperatorUi,
       'liveTimetableOperatorUiContract/history',
+    )
+    compareExpected(
+      mismatches,
+      inspection.laterSchema.liveTimetablePublicViewManagementContract,
+      laterApplied.liveTimetablePublicViewManagement,
+      'liveTimetablePublicViewManagementContract/history',
     )
     compareExpected(
       mismatches,
