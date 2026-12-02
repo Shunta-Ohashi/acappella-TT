@@ -763,6 +763,20 @@
   マージ後はProductionのDeployment・コミット・割当先、固定Previewとfeatureブランチ、
   mainのCIを読み取りで比較する。今回版のスマホ実機・Event操作は未確認。本番導入は保留。
 
+#### PR #79のマージ後の観測
+
+- 文書コミット `e1d1f5b81d3966c7cbb67e7345db34b0d8478c5f` の必須CIと固定Previewを確認し、
+  Draftを解除して通常のmerge commit `9ffbdad4e53de6641b475ca82611c2229a31721d` で
+  mainへマージした。mainの[push CI](https://github.com/Shunta-Ohashi/acappella-TT/actions/runs/46907240356)
+  はNode・Denoとも成功。
+- Vercelでは、マージコミットに対するProduction要求 `dpl_3rrcETgzHQh1EUAheG54gHtCyxPz` が
+  `CANCELED`。APIの理由リンクは `Ignored Build Step` を指した。コマンドの実行ログは未取得。
+  旧Production `dpl_Eook8xStjqhq3WCUb55cUWbHoW5z`、コミット `2aa4d01`、割当先3件は
+  マージ前後で一致した。featureブランチは保持され、固定Previewは `e1d1f5b` の
+  `dpl_H6t72dWsL1fJnt1drmQ5mpWEMrLs` を指し、直前のPreviewもREADYだった。
+- PR #79の実装・レビュー対応は完了。今回版のスマホ実機・Event操作は未確認で、
+  本番Live導入は引き続き保留。
+
 ## 9. 新しいチャットでの再開と作業範囲
 
 最初に本書、ユーザー指示、実在するAGENTS.md、対象コード・READMEを読み、ブランチ・HEAD・未コミット差分を確認する。本書自体は未コミットの可能性があるので、保護したうえで再開する。根拠の追加に合わせて本書を更新する。
