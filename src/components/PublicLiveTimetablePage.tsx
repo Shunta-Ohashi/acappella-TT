@@ -135,21 +135,23 @@ function StageProgressNotices({ stage, timeZone }: { stage: LiveTimetableStageVi
     }}>
       <summary>進行のお知らせ</summary>
       <div className="public-live-notices-content">
-        {notices.length === 0 ? <p>まだ進行の記録はありません</p> : (
-          <ol id="public-live-notice-list" role="list">
-            {visibleNotices.map(notice => (
-              <li key={notice.key}>
-                <time dateTime={notice.timestamp}>{formatLiveTimetableTimestamp(notice.timestamp, timeZone)}</time>
-                <span>{notice.message}</span>
-              </li>
-            ))}
-          </ol>
-        )}
         {remaining > 0 && (
           <button type="button" aria-expanded={showAll} aria-controls="public-live-notice-list"
             onClick={() => setShowAll(!showAll)}>
             {showAll ? '最新5件に戻す' : `残り${remaining}件を表示`}
           </button>
+        )}
+        {notices.length === 0 ? <p>まだ進行の記録はありません</p> : (
+          <ol id="public-live-notice-list" role="list">
+            {visibleNotices.map(notice => (
+              <li key={notice.key}>
+                <time dateTime={new Date(notice.milliseconds).toISOString()}>
+                  {formatLiveTimetableTimestamp(notice.timestamp, timeZone)}
+                </time>
+                <span>{notice.message}</span>
+              </li>
+            ))}
+          </ol>
         )}
       </div>
     </details>

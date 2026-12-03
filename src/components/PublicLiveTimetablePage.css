@@ -264,7 +264,7 @@ body:has(.public-live) {
 }
 
 .public-live-notices-content button {
-  margin-top: 0.35rem;
+  margin-bottom: 0.45rem;
 }
 
 .public-live-status {
