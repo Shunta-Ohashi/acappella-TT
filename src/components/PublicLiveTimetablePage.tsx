@@ -10,6 +10,7 @@ import { resolvePublicLiveTimetableRoute } from '../live/liveTimetableRouting.ts
 import { createPublicLiveTimetableReader } from '../live/publicLiveTimetableClient.ts'
 import {
   formatPublicLivePlannedMinute,
+  getPublicLiveProgressNotices,
   getPublicLiveTimetableSummary,
   resolvePublicLiveTimetableSelection,
   type PublicLiveTimetableSelection,
@@ -120,6 +121,41 @@ function UpcomingEntry({ title, entry }: {
   )
 }
 
+const RECENT_PROGRESS_NOTICE_COUNT = 5
+
+function StageProgressNotices({ stage, timeZone }: { stage: LiveTimetableStageView; timeZone: string }) {
+  const [showAll, setShowAll] = useState(false)
+  const notices = getPublicLiveProgressNotices(stage)
+  const remaining = notices.length - RECENT_PROGRESS_NOTICE_COUNT
+  const visibleNotices = showAll ? notices : notices.slice(0, RECENT_PROGRESS_NOTICE_COUNT)
+
+  return (
+    <details className="public-live-panel public-live-notices" onToggle={event => {
+      if (!event.currentTarget.open) setShowAll(false)
+    }}>
+      <summary>進行のお知らせ</summary>
+      <div className="public-live-notices-content">
+        {notices.length === 0 ? <p>まだ進行の記録はありません</p> : (
+          <ol id="public-live-notice-list" role="list">
+            {visibleNotices.map(notice => (
+              <li key={notice.key}>
+                <time dateTime={notice.timestamp}>{formatLiveTimetableTimestamp(notice.timestamp, timeZone)}</time>
+                <span>{notice.message}</span>
+              </li>
+            ))}
+          </ol>
+        )}
+        {remaining > 0 && (
+          <button type="button" aria-expanded={showAll} aria-controls="public-live-notice-list"
+            onClick={() => setShowAll(!showAll)}>
+            {showAll ? '最新5件に戻す' : `残り${remaining}件を表示`}
+          </button>
+        )}
+      </div>
+    </details>
+  )
+}
+
 function StageProgress({ stage, timeZone }: { stage: LiveTimetableStageView; timeZone: string }) {
   const { entries, current, next, following, nextPerformance } = getPublicLiveTimetableSummary(stage)
   return (
@@ -150,6 +186,7 @@ function StageProgress({ stage, timeZone }: { stage: LiveTimetableStageView; tim
           </dl>
         ) : <p className="public-live-no-current">次の枠はありません</p>}
       </section>
+      <StageProgressNotices key={`${stage.eventDayPosition}-${stage.position}`} stage={stage} timeZone={timeZone} />
       <section className="public-live-panel" aria-labelledby="public-live-list">
         <h2 id="public-live-list">進行一覧</h2>
         {entries.length === 0 ? <p>このStageに進行枠はありません。</p> : (

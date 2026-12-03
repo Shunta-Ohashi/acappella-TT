@@ -777,6 +777,32 @@
 - PR #79の実装・レビュー対応は完了。今回版のスマホ実機・Event操作は未確認で、
   本番Live導入は引き続き保留。
 
+### 2026-12-03 JSTの進行のお知らせと後続Web Push
+
+- main `c9aff1d5ec225dbd069f078ff558c5e4fb19c10f` を基点に
+  `feature/public-live-progress-notices` を作成。PR #79・#80はマージ済み。
+  固定Preview用の `feature/live-tt-operator-ui` は `e1d1f5b` のまま保持する。
+- 公開Liveの「進行のお知らせ」は画面内の読み取り専用機能。選択中の開催日・StageのPublic DTOに
+  保存された実開始・実終了を表示し、既存の再取得・期限切れ・公開停止に従う。
+  [表示仕様と合成デモ](live-tt-state-foundation.md#進行のお知らせ)を参照。
+- ローカルでNodeテスト2,062件、型検査、lint、build、Deno Edge Function 4件の型検査が成功。
+  Chromeの320／375／1280pxで、長い名称と日またぎ実時刻の表示を確認した。320pxで縦スクロールバーが
+  幅を取る場合の横はみ出しは、公開Live画面に限って最小幅を解除して解消した。
+  合成RPCで5件・全件の切替、開催日・Stageの切替、手動更新と30秒更新、回線・タブ復帰、
+  公開停止と公開ID変更、通信失敗後の45秒期限を確認した。1回の更新で休憩の開始・終了を両方表示し、
+  同一の結果を再取得しても重複しなかった。
+  現行版のスマホ実機とHostedは未確認。
+- Web Pushは後続の実装。専用環境で少数端末の登録・テスト受信・公開TTへの遷移・解除を先に
+  確認し、その後に確定した進行操作へ接続する。画面内のお知らせは単独でレビュー・統合できる。
+  [設計と実装順](live-tt-web-push-design.md)を参照。本番導入は保留。
+- push前にVercel `acappella-tt-live-test` の環境変数を読み取りで確認した。
+  `feature/public-live-progress-notices` 専用のPreview変数はなく、共通のPreview用
+  `VITE_SUPABASE_URL` は本番Projectを指していた。push・Draft PR・GitHub CIは保留。
+  再開前に新ブランチのPreviewだけを対象に、`VITE_SUPABASE_URL` を専用Project
+  `https://sqrbioyjhxoehbmacujf.supabase.co` に向け、同Projectの `VITE_SUPABASE_PUBLISHABLE_KEY`
+  と `VITE_CLOUD_REQUIRED=true` の適用を確認する。配備後に新ブランチのURL、対象コミット、
+  接続先とスマホからのアクセス可否を確認する。旧固定Preview用の環境変数は維持する。
+
 ## 9. 新しいチャットでの再開と作業範囲
 
 最初に本書、ユーザー指示、実在するAGENTS.md、対象コード・READMEを読み、ブランチ・HEAD・未コミット差分を確認する。本書自体は未コミットの可能性があるので、保護したうえで再開する。根拠の追加に合わせて本書を更新する。

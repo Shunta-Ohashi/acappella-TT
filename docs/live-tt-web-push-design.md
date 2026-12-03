@@ -1,0 +1,182 @@
+# 公開 Live の Web Push 設計案
+
+2026-12-03 JST 時点の後続 Feature。追加費用をかけず、専用 Supabase Project
+`sqrbioyjhxoehbmacujf` と専用 Vercel の Preview で、合成 Event を使って少数端末から検証する。
+本番導入は保留。今回の作業は設計まで。
+
+## 現行の契約と共通化の範囲
+
+- 公開画面は `/?view=live#<publicId>` で起動し、ログインなしで
+  `load_live_timetable_public` から実効公開中の Public DTO を取得する。DTO は開催日・Stage・演目の
+  position、公開名、種別と実開始・実終了時刻を持つ。Stage の内部 ID は公開しない。
+  [公開 Live の画面と取得契約](live-tt-state-foundation.md#公開リンクの閲覧画面)
+- 画面内の「進行のお知らせ」は、最新 DTO から選択中の開催日・Stage の進行実績を組み立てる。
+  30秒更新、手動更新、タブ・回線復帰、45秒での非表示は公開画面の契約をそのまま使う。
+  Web Push の購読・配達状態は持たない。
+- Web Push は確定した演奏の開始・終了を、登録済み端末へ送る。後続 PR で文言とイベントの
+  タイムゾーンによる整形を比較し、UI に依存しない部分だけ共通化する。送信の起点、
+  購読先、待ち行列、再試行、有効期限はサーバー側で管理する。画面のポーリングと再描画は
+  送信に使わない。休憩のお知らせは画面内で表示し、Push 初版は演奏に限る。
+  出演者同士の会話は既存 LINE グループを使う。
+
+## 推奨構成
+
+| 選択肢 | 採用判断 |
+| --- | --- |
+| 専用 Vercel Preview に公開画面・Web App Manifest・Service Worker、専用 Supabase に購読 API・送信待ち・送信 Edge Function・Cron | 推奨。進行と同じ DB トランザクションで送信予定を記録でき、送信をコミット後の別処理にできる。サブ分の起動間隔を専用 Project で試せる。 |
+| 送信だけ Vercel の Node.js Function、起動と送信待ちは Supabase | Edge Runtime で選んだ Web Push ライブラリの暗号化・外向き HTTPS が成立しない場合の代案。専用 Preview へのサーバー間認証と到達性、Vercel Functions の使用量が増える。Vercel Hobby の Cron は最低日次のため、この試験の起動には使わない。 |
+
+送信はブラウザー標準の Web Push と VAPID を使う。初版の送信先は iPhone のホーム画面
+Web アプリと Android Chrome。Apple Developer Program への登録は不要。試験の前に、選定した
+ライブラリで Apple／Chrome の実購読に対する暗号化、署名、タイムアウト付き HTTPS を確認する。
+[WebKit の iOS／iPadOS Web Push](https://webkit.org/blog/13878/web-push-for-web-apps-on-ios-and-ipados/) ·
+[VAPID RFC 8292](https://www.rfc-editor.org/rfc/rfc8292) ·
+[暗号化 RFC 8291](https://www.rfc-editor.org/rfc/rfc8291) ·
+[Vercel Cron の制限](https://vercel.com/docs/schedules/cron-jobs/usage-and-pricing)
+
+### 画面と Service Worker
+
+- 公開 Event に有効な Stage を選んだ状態で「この Stage の通知を受け取る」「解除」を表示する。
+  HTTPS、Service Worker、Push API、通知権限の対応を確認する。iOS 16.4 以降はホーム画面に
+  追加した Web アプリから、Android Chrome は対応ブラウザーから、本人のボタン操作でのみ権限を求める。
+  端末に既存の `PushSubscription` があれば再利用し、Event／Stage の設定を個別管理する。
+  権限拒否・非対応・登録エラー時も公開 TT は閲覧できる。許可前に、公開バンド名と実時刻が
+  ロック画面などに表示され得ることを示す。
+  [W3C Push API](https://www.w3.org/TR/push-api/) ·
+  [Chrome の購読手順](https://web.dev/articles/push-notifications-subscribing-a-user) ·
+  [WebKit のホーム画面アプリ](https://webkit.org/blog/13878/web-push-for-web-apps-on-ios-and-ipados/)
+- 固定 origin に `display: standalone` と固定の `id` を持つ manifest を置く。
+  `start_url` 候補は同じ origin の `/?view=live-home`。この入口に同一 origin の共有リンクを
+  入力して対象を開けるようにし、端末内に保存した直近の公開リンクがあれば再利用する。
+  購読プロンプトは公開 Live ページで行う。インストール元ブラウザーとホーム画面アプリ間での
+  状態引継ぎを前提にせず、インストール後に合成 Event の公開リンクを開いてから登録する。
+  公開 ID は manifest や `start_url` に固定しない。Service Worker は対象 origin に登録し、
+  `push` と `notificationclick` を扱う。`userVisibleOnly: true` で購読し、受けた Push は
+  表示可能な通知にする。Live データのオフラインキャッシュは追加しない。
+  [WebKit の表示要件](https://webkit.org/blog/12945/meet-web-push/#power-and-privacy)
+- 通知ペイロードは種別・メッセージ・表示用実時刻・クリック先・期限・重複抑止用の通知 ID に絞る。
+  `showNotification()` に通知 ID を `tag` として渡し、同一通知の再表示を抑える。
+  送信時の `Topic` も同じ通知の再試行で固定し、サービスで待機中の重複を抑える。
+  タップ先候補は `/?view=live&day=<dayPosition>&stage=<stagePosition>#<publicId>`。
+  Service Worker で同一 origin と公開 Live の URL 形式を検証し、既存の対象ウィンドウへ遷移するか
+  新しく開く。公開画面で選択候補を新しい DTO と照合し、存在しない position は既存の選択規則へ戻す。
+  公開停止中は既存の未公開表示に従う。旧式の共有 URL は従来どおり解釈する。
+
+### 購読と宛先の保護
+
+- 後続 migration で非公開スキーマに、端末購読、Event／Stage ごとの登録、進行通知の送信待ち
+  （outbox）、宛先別の試行状態を設ける。購読管理の Edge Function は公開 ID と開催日／Stage
+  position を検証し、実効公開中の対象を DB 上で特定する。購読は解決した内部 Stage と投影版に
+  結び付ける。投影の差替え時は別 Stage として扱い、再登録を求める。
+- OAuth や既存の運営者セッションを公開閲覧・端末登録の前提にしない。初回にインストール単位の
+  推測困難な管理トークンを作り、サーバーはハッシュを保持する。同じトークンで再試行可能な登録・
+  解除にし、他の端末の購読は参照・更新させない。購読の更新で既存の宛先を上書きする場合も管理権限を
+  確認する。解除は公開状態とは独立に受け付け、対象 Stage をサーバーで無効にする。最後の登録を
+  解除したらサーバーの宛先を消し、端末側の `unsubscribe()` を試みる。
+  端末保存領域の消去、権限取消や購読失効に備えて、有効期間切れを掃除し、再訪時には
+  `getSubscription()` と登録状態を照合する。
+- アプリの管理トークンは端末内の管理用途に限り保持する。endpoint／`p256dh`／`auth` は
+  端末ネイティブ API から購読時に HTTPS で送信し、サーバーの必要な処理だけに渡す。
+  購読先を返す API や直接の Data API 権限は設けず、Public DTO・配布物・ログ・Git・
+  アプリ独自の端末ストレージに含めない。VAPID 秘密鍵は送信側のシークレットに保持し、
+  配布するのは公開鍵だけ。試験と将来の本番の鍵・購読を分ける。
+- 登録 API は固定 Preview origin の CORS、入力サイズ・頻度・Stage 当たりの登録数の上限を
+  設け、試験中は合成 Event と少数端末に制限する。CORS とは別に管理トークンで更新・解除を検証する。
+  登録時と送信時に正規のブラウザー push サービスの HTTPS endpoint を確認し、
+  許可ホスト外・非標準ポート・URL 認証情報・転送を拒否する。許可ホストは対象ブラウザーの
+  公式情報と実機で確定し、端末 URL をログへ出さない。閲覧者に任意の送信を行う API は公開しない。
+  [Supabase の Edge Function 認証](https://supabase.com/docs/guides/functions/auth) ·
+  [API キーの公開範囲](https://supabase.com/docs/guides/getting-started/api-keys) ·
+  [WebKit の送信先](https://webkit.org/blog/13878/web-push-for-web-apps-on-ios-and-ipados/)
+
+### DB 確定から送信まで
+
+1. 現行 `transition_live_timetable_entry` は認可・CAS・ロックを経て、`clock_timestamp()` を
+   Entry に保存し、Stage revision とともにコミットする。次の migration で、実開始または実終了が
+   初めて保存され、かつその時点で実効公開中の Performance にだけ、同じトランザクション内で
+   outbox へ一意キー付きで1件記録する。キーは Live／投影版／Entry／開始・終了の種別。
+   同じ処理に外部通信を含めない。開始・終了の各 RPC の入出力、既存のロック順と CAS を保持する。
+   [既存の状態遷移](../supabase/migrations/20261021050414_live_timetable_operator_ui.sql#L525)
+2. 時間を限定した Supabase Cron を30秒間隔の候補とし、期限内の処理対象があるときにだけ
+   `pg_net` で専用 Edge Function を呼ぶ。処理対象がなければ DB 内の確認で終了し、
+   Cron の実行履歴は増えるが、Function 呼出しや Push 送信は発生しない。通常時の初回送信は
+   次の起動までの約0〜30秒にキュー待ち・通信時間が加わる想定。端末への到達時間は実機で測る。
+   Cron の呼出しには Vault から取得した
+   サーバー間の認証情報を使う。Edge Function はコミット済み outbox に対して、
+   確定時点に登録済みの端末を展開し、現在も有効な登録を対象にする。配送の一意キーは
+   outbox ID と端末 ID の組。DB の短いトランザクションで競合を避けてバッチを確保し、
+   リースが切れた未確定項目は期限まで回収する。送信を待つ間に進行レコードのロックは保持しない。
+   [Supabase Cron の秒間隔](https://supabase.com/docs/guides/cron/quickstart) ·
+   [Edge Function のスケジュールと Vault](https://supabase.com/docs/guides/functions/schedule-functions)
+3. 初期案は確定実時刻から3分を送信期限とし、HTTP の push TTL には各試行時点の残り秒数を渡す。
+   送信期限は再試行で延長しない。一時的なネットワーク障害・5xx・429 のみ、期限内で最大2回
+   再試行する。初回を含め1端末への送信は合計3試行までとし、429 では
+   `Retry-After` を尊重する。失効が確認できる 404／410 は購読を無効化し、その他の恒久
+   エラーは停止して理由を集計する。成功は push サービスの受付を意味する。
+   送信直後に worker が止まり結果不明になった場合、同じ ID での限定再試行は二重表示の可能性が
+   残る。バンド・時刻は公開可能な確定値から構成し、既読・受信確認は追加しない。
+   保留・失効データは最小限の運用期間で掃除し、ログには状態と件数だけを残す。
+   [Web Push プロトコルと TTL](https://www.rfc-editor.org/rfc/rfc8030)
+4. 既存の公開切替のロック順を保ち、実効公開が変わるたびに Web Push 用の公開世代を進める。
+   outbox に世代を記録し、送信直前に公開中・世代一致・購読有効・期限内を再照合する。
+   停止から再公開をまたぐ待ちと、非公開中に保存された実績は送らない。同じ投影版の有効な登録
+   は再公開後の新しい進行から再開する。送信直前の照合と外部受付の間には競合窓が残るため、
+   送信中または受付済み・表示済みの通知は完全に取り消せない。端末通知の TTL は push サービスが
+   未配信通知を保持する期限で、OS で表示済みの通知の消去時刻や、公開画面の45秒期限とは独立する。
+   タップ時は現在の公開状態を既存 API から取得する。
+   [公開切替の現行契約](live-tt-state-foundation.md#ownerによる閲覧公開管理)
+
+## 無料枠と試験で測るもの
+
+- **Supabase Free** の公表枠は DB 500 MB、未キャッシュ egress 5 GB、Edge Functions 50万
+  invocation。Free Project は1週間非稼働で休止し得る。送信側の CPU・メモリ・実行時間と、
+  DB の outbox・購読・Cron 実行履歴の増分を監視する。対象 Project の Postgres／拡張の
+  対応版・利用率、残容量、休止状況は試験前に確認する。
+  [Supabase Pricing](https://supabase.com/pricing) ·
+  [Edge Functions 制限](https://supabase.com/docs/guides/functions/limits)
+- **Vercel Hobby** の公表枠では Fast Data Transfer 100 GB、Fast Origin Transfer 10 GB、
+  CDN Requests 100万。Preview の配備・配信と既存の閲覧分を含めた実測値、匿名端末からの
+  固定ホスト到達性、利用条件を確認する。Node.js の代案を選ぶ場合は Functions の
+  100万 invocation／4 CPU 時間／360 GB 時間も確認する。
+  [Vercel Hobby](https://vercel.com/docs/plans/hobby) ·
+  [Deployment Protection](https://vercel.com/docs/deployment-protection)
+- 40人が各1端末で同じ Stage を登録し、演奏20件の開始・終了を通知する例は、最大
+  `40 × 20 × 2 = 1,600` 通の初回送信。再試行と複数端末はこれに加算される。
+  30秒おきの Cron は起動時間1時間当たり120回で、空振りを Function 呼出しと分けて測る。
+  40人が公開画面を開き続けると、30秒更新で1時間約4,800回の公開 read が別途発生し、
+  実測 DTO サイズと閲覧時間が egress に効く。初回は本人を含む少数端末に限定し、
+  成功・失敗・再試行、Push サービス応答、確定から端末表示までの時間、使用量を記録する。
+
+## 実装順と最初の実機到達点
+
+1. 「進行のお知らせ」のレビューと統合はその Feature の範囲で行う。Web Push の実装は
+   開始時点の最新 main から別ブランチで行う。お知らせが統合済みなら共通化候補を確認し、
+   未統合でも既存の公開 Live 契約を基に試験部分を進める。
+2. **PR 1 の候補 `feature/live-web-push-pilot`**。manifest、Service Worker、Stage 指定の
+   公開 URL、購読 API、購読・試行状態、テスト専用送信を用意する。最初の送信は、認可済みの本人が
+   合成 Event に登録済みの自分の試験端末だけをサーバー側で指定する。本文は
+   「アカペラTTのテスト通知です」に固定し、購読者一般からの送信は受け付けない。
+   進行 RPC との連動は PR 2 に置く。専用 Vercel `acappella-tt-live-test` で、
+   新ブランチに生成された固定 `vercel.app` URL を検証してから登録先にし、配備ごとの
+   固有 URL は使わない。試験の入口は
+   `https://<Vercelで確認した固定ブランチホスト>/?view=live-home`、
+   対象は同じ origin の `/?view=live&day=<dayPosition>&stage=<stagePosition>#<合成EventのpublicId>`。
+   ホスト名は未発行。端末の登録前に匿名ブラウザーで到達できることを確認する。
+   既存の `feature/live-tt-operator-ui`、対応する固定 Preview、Production は保持する。
+   [Vercel の固定ブランチ URL](https://vercel.com/docs/deployments/generated-urls)
+3. **初回の完了条件**。本人を含む少数で、iPhone のホーム画面 Web アプリ1台以上と Android Chrome
+   1台以上を使う。合成 Event の Stage を任意登録し、通常閲覧もできることを確認する。
+   アプリやタブを前面から外してテスト通知を受け、タップで同じ固定ホストの対象 Stage が開き、
+   新規の公開 read から最新 TT が表示されることを確認する。各端末で解除し、サーバーで宛先が
+   対象外になり、同じ経路から別 ID のテスト通知を発行しても配送候補0件となることを確認する。
+   端末・OS／ブラウザー・ホスト・対象版・登録／受信／遷移／解除を記録する。権限拒否と非対応時は
+   通常閲覧を確認する。
+4. **PR 2 の候補 `feature/live-web-push-transitions`**。PR 1 統合後の main を基点に開始・終了の
+   outbox と公開世代、Cron、再試行、期限と掃除を追加する。合成 Event で公開中の開始・終了各1件、
+   Stage 外の配送0件、CAS 拒否で0件、並行 worker、障害後再試行、停止と再公開、権限・解除と
+   競合する場合を確認する。PR 1 の検証用ブランチを保持し、合意後に新候補へ更新して
+   試験 origin を継続する。送信先や端末が変わる場合は記録し直す。
+
+無料枠の使用実績、固定試験ホストの到達性、ライブラリの Edge Runtime 互換性、OS の許可・
+配達・タップ挙動、3分 TTL と30秒起動の実測は未確認。実装時に再確認する。今回は公式文書と
+既存コードの調査・設計のみで、Hosted 設定、配備、実通知は実施していない。

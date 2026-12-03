@@ -6,10 +6,12 @@ import {
   resolveLiveTimetableHash,
   resolvePublicLiveTimetableRoute,
 } from '../src/live/liveTimetableRouting.ts'
+import { formatLiveTimetableTimestamp } from '../src/live/liveTimetablePresentation.ts'
 import { parsePublicLiveTimetable } from '../src/live/liveTimetableRepository.ts'
 import { createPublicLiveTimetableReader } from '../src/live/publicLiveTimetableClient.ts'
 import {
   formatPublicLivePlannedMinute,
+  getPublicLiveProgressNotices,
   getPublicLiveTimetableSummary,
   resolvePublicLiveTimetableSelection,
 } from '../src/live/publicLiveTimetablePresentation.ts'
@@ -141,6 +143,61 @@ test('格納順に依存せず未開始の枠を選び、同じ名称の別枠�
   assert.equal(summary.nextPerformance.position, 4)
   assert.deepEqual(summary.entries.map(entry => entry.position), [0, 1, 2, 3, 4])
   assert.deepEqual(stage.entries.map(entry => entry.position), [4, 3, 0, 1, 2])
+})
+
+test('選択中の開催日・Stageの実時刻からお知らせを毎回組み立てる', () => {
+  const fixture = createPublicLiveFixture()
+  const readNotices = (dayPosition, stagePosition) => {
+    const timetable = parsePublicLiveTimetable(fixture)
+    assert.ok(timetable)
+    const { stage } = resolvePublicLiveTimetableSelection(timetable, { dayPosition, stagePosition }, 0)
+    return getPublicLiveProgressNotices(stage)
+  }
+
+  const initial = readNotices(0, 0)
+  assert.deepEqual(initial.map(notice => [notice.timestamp, notice.message]), [
+    ['2026-11-27T14:50:00Z', '月明かりカルテットの演奏が始まりました'],
+    ['2026-11-27T14:48:00Z', 'ハーモニー・ノートの演奏が終了しました'],
+    ['2026-11-27T14:33:00Z', 'ハーモニー・ノートの演奏が始まりました'],
+  ])
+  assert.deepEqual(readNotices(0, 0), initial)
+  assert.deepEqual(readNotices(0, 1), [])
+  assert.deepEqual(readNotices(1, 3), [])
+  assert.deepEqual(readNotices(1, 2).map(notice => notice.message), [
+    'オープニングの演奏が終了しました', 'オープニングの演奏が始まりました',
+  ])
+
+  const main = fixture.stages[0]
+  Object.assign(main, {
+    progressStatus: 'waiting', currentEntryPosition: null, nextEntryPosition: 3,
+  })
+  Object.assign(main.entries[1], { status: 'completed', actualEndedAt: '2026-11-27T15:00:00Z' })
+  Object.assign(main.entries[2], {
+    status: 'completed', actualStartedAt: '2026-11-28T00:00:00+09:00', actualEndedAt: '2026-11-27T15:00:00Z',
+  })
+  const updated = readNotices(0, 0)
+  assert.deepEqual(updated.map(notice => notice.message), [
+    '休憩が終了しました', '休憩が始まりました', '月明かりカルテットの演奏が終了しました',
+    ...initial.map(notice => notice.message),
+  ])
+  assert.equal(new Set(updated.map(notice => notice.key)).size, updated.length)
+  assert.equal(formatLiveTimetableTimestamp(updated[1].timestamp, fixture.live.timeZone), '11/28 00:00:00')
+  main.entries.reverse()
+  assert.deepEqual(readNotices(0, 0), updated)
+})
+
+test('実時刻のミリ秒未満が異なるお知らせは新しい方を先にする', () => {
+  const timetable = parsePublicLiveTimetable(createPublicLiveFixture())
+  assert.ok(timetable)
+  const [stage] = timetable.stages
+  const [first, second] = stage.entries
+  const entries = [
+    { ...first, actualStartedAt: '2026-11-27T14:33:00.123456+00:00', actualEndedAt: null },
+    { ...second, actualStartedAt: '2026-11-27T23:33:00.1234+09:00', actualEndedAt: null },
+  ]
+  assert.deepEqual(getPublicLiveProgressNotices({ ...stage, entries }).map(notice => notice.key), [
+    `${first.position}-start`, `${second.position}-start`,
+  ])
 })
 
 const response = (code) => ({ ok: false, error: { code, message: code } })
