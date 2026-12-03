@@ -157,7 +157,8 @@ Web アプリと Android Chrome。Apple Developer Program への登録は不要�
    合成 Event に登録済みの自分の試験端末だけをサーバー側で指定する。本文は
    「アカペラTTのテスト通知です」に固定し、購読者一般からの送信は受け付けない。
    進行 RPC との連動は PR 2 に置く。専用 Vercel `acappella-tt-live-test` で、
-   新ブランチに生成された固定 `vercel.app` URL を検証してから登録先にし、配備ごとの
+   [試験ブランチの初回Preview準備](#試験ブランチの初回preview準備)を行う。新ブランチに生成された
+   固定 `vercel.app` URL を検証してから登録先にし、配備ごとの
    固有 URL は使わない。試験の入口は
    `https://<Vercelで確認した固定ブランチホスト>/?view=live-home`、
    対象は同じ origin の `/?view=live&day=<dayPosition>&stage=<stagePosition>#<合成EventのpublicId>`。
@@ -176,6 +177,25 @@ Web アプリと Android Chrome。Apple Developer Program への登録は不要�
    Stage 外の配送0件、CAS 拒否で0件、並行 worker、障害後再試行、停止と再公開、権限・解除と
    競合する場合を確認する。PR 1 の検証用ブランチを保持し、合意後に新候補へ更新して
    試験 origin を継続する。送信先や端末が変わる場合は記録し直す。
+
+### 試験ブランチの初回Preview準備
+
+共通Preview設定の継承や固定URLだけでは接続先を判断しない。進行のお知らせの初回配備では、
+共通PreviewのURLが本番Supabaseを指し、GitHubに未作成のブランチへの変数設定は拒否された。
+[進行のお知らせの準備記録](handoff.md#2026-12-03-jstの進行のお知らせと後続web-push)
+
+1. 初回push前に `vercel.json` の `git.deploymentEnabled` で試験ブランチ名だけを `false` にする。
+   `tests/deploymentConfig.test.mjs` の厳密比較も一時設定に合わせ、両ファイルを一時コミットにする。
+   そのコミットを先端として初回pushし、対象ブランチの自動配備が停止されていることを確認する。
+2. 専用 Vercel Project で対象ブランチかつPreview専用に `VITE_SUPABASE_URL` を
+   `https://sqrbioyjhxoehbmacujf.supabase.co`、`VITE_SUPABASE_PUBLISHABLE_KEY` を同じ専用Projectの
+   publishable key、`VITE_CLOUD_REQUIRED` を `true` に設定する。再取得でブランチ・環境と3件の
+   実値を照合する。キー本文はログやGitに残さない。
+3. 照合後、一時停止とテストの一時変更を `git revert` など履歴を保持するコミットで戻す。
+   両ファイルに一時変更が残っていないことを確認し、テストを実行してpushする。
+4. 配備が対象Vercel Project・ブランチ・コミットに一致して `READY` になったことを確認する。
+   配信JavaScriptまたはブラウザーの通信先から、実際に専用Supabaseを参照することを確認する。
+   保護で配信物を確認できない場合は接続先を未確認とし、確認後に端末を登録する。
 
 無料枠の使用実績、固定試験ホストの到達性、ライブラリの Edge Runtime 互換性、OS の許可・
 配達・タップ挙動、3分 TTL と30秒起動の実測は未確認。実装時に再確認する。今回は公式文書と

@@ -188,7 +188,11 @@ function StageProgress({ stage, timeZone }: { stage: LiveTimetableStageView; tim
           </dl>
         ) : <p className="public-live-no-current">次の枠はありません</p>}
       </section>
-      <StageProgressNotices key={`${stage.eventDayPosition}-${stage.position}`} stage={stage} timeZone={timeZone} />
+      <StageProgressNotices
+        key={`${stage.eventDayPosition}-${stage.position}-${stage.projectionVersion}`}
+        stage={stage}
+        timeZone={timeZone}
+      />
       <section className="public-live-panel" aria-labelledby="public-live-list">
         <h2 id="public-live-list">進行一覧</h2>
         {entries.length === 0 ? <p>このStageに進行枠はありません。</p> : (

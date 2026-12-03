@@ -267,6 +267,10 @@ body:has(.public-live) {
   margin-bottom: 0.45rem;
 }
 
+.public-live-notices-content button:focus-visible {
+  outline-color: var(--public-live-active-text);
+}
+
 .public-live-status {
   padding: 0.2rem 0.5rem;
   border-radius: 0.5rem;
