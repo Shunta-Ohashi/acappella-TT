@@ -808,6 +808,12 @@
   接続先Gitリポジトリにブランチが存在しないためHTTP 400で拒否された。公式CLIも作成に同じAPIを使う。
   再取得で対象ブランチの変数0件、配備0件を確認した。先行pushは許可範囲外のため、
   ブランチの事前準備手順について合意するまでpush・Draft PR・CI・新Previewの確認を保留する。
+- 後続の承認を受け、`2997c51` で `feature/public-live-progress-notices` だけの自動配備を
+  一時停止して初回push。GitHub上の先端が同コミットで、Vercelの対象ブランチの配備が0件と確認した。
+  専用Vercel Project `acappella-tt-live-test` に同ブランチ専用のPreview変数3件を作成し、
+  URLとpublishable keyが専用Supabase `sqrbioyjhxoehbmacujf` の値と一致し、
+  `VITE_CLOUD_REQUIRED=true` が設定されたことを再取得で確認した。共通設定と旧ブランチの変数は維持。
+  `bebb072` で一時停止と対応するテスト変更をrevertし、両ファイルの差分が消え、設定テスト9件が成功した。
 
 ## 9. 新しいチャットでの再開と作業範囲
 
