@@ -167,7 +167,7 @@ test('不正な公開URLを拒否しても入力値をstderrへ漏らさない',
   assert.match(result.stderr, /invalid Supabase URL/u)
 })
 
-test('Vercel設定は既存のVite設定を維持し対象ブランチだけ自動配備を止める', async () => {
+test('Vercel設定はVite build・frozen pnpm install・dist出力だけを定義する', async () => {
   const configuration = JSON.parse(await readFile(
     new URL('../vercel.json', import.meta.url),
     'utf8',
@@ -178,10 +178,5 @@ test('Vercel設定は既存のVite設定を維持し対象ブランチだけ自�
     installCommand: 'pnpm install --frozen-lockfile',
     buildCommand: 'node scripts/validateCloudDeployment.mjs --require-cloud && pnpm build',
     outputDirectory: 'dist',
-    git: {
-      deploymentEnabled: {
-        'feature/public-live-progress-notices': false,
-      },
-    },
   })
 })
