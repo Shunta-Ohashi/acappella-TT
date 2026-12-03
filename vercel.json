@@ -3,5 +3,10 @@
   "framework": "vite",
   "installCommand": "pnpm install --frozen-lockfile",
   "buildCommand": "node scripts/validateCloudDeployment.mjs --require-cloud && pnpm build",
-  "outputDirectory": "dist"
+  "outputDirectory": "dist",
+  "git": {
+    "deploymentEnabled": {
+      "feature/public-live-progress-notices": false
+    }
+  }
 }
