@@ -830,6 +830,10 @@
   空のお知らせ欄が閉じ、同じ投影版の進行更新・再取得では開閉と全件表示が維持された。
   関連テスト22件が成功。修正後のHostedスマホ表示と読み上げは未確認。
   [Web Push設計書](live-tt-web-push-design.md#試験ブランチの初回preview準備)に初回Preview準備を記録した。
+- [PR #81のWeb Push設計レビュー](https://github.com/Shunta-Ohashi/acappella-TT/pull/81#pullrequestreview-6162933603)に対応。
+  通知の位置指定は同じ投影版の開催日・Stageに限定し、Stage解除時は共有端末購読を保持する。
+  外部送信前に試行を消費して上限3回とし、匿名端末試験は専用接続の確認後、必要な固定ホストの例外と
+  復旧時点を承認範囲内で扱う。各試験条件は[Web Push設計書](live-tt-web-push-design.md)に記録した。
 
 ## 9. 新しいチャットでの再開と作業範囲
 
