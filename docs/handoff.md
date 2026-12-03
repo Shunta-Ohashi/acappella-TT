@@ -802,6 +802,12 @@
   `https://sqrbioyjhxoehbmacujf.supabase.co` に向け、同Projectの `VITE_SUPABASE_PUBLISHABLE_KEY`
   と `VITE_CLOUD_REQUIRED=true` の適用を確認する。配備後に新ブランチのURL、対象コミット、
   接続先とスマホからのアクセス可否を確認する。旧固定Preview用の環境変数は維持する。
+- 実装コミット `39a49c4e3111adc036a2b561ade224dcce1472a7` を保持し、
+  専用SupabaseのAPIからProject URLと有効なpublishable keyを照合した。Vercelの公式APIに
+  `target=preview` と `gitBranch=feature/public-live-progress-notices` を指定して3件を申請したが、
+  接続先Gitリポジトリにブランチが存在しないためHTTP 400で拒否された。公式CLIも作成に同じAPIを使う。
+  再取得で対象ブランチの変数0件、配備0件を確認した。先行pushは許可範囲外のため、
+  ブランチの事前準備手順について合意するまでpush・Draft PR・CI・新Previewの確認を保留する。
 
 ## 9. 新しいチャットでの再開と作業範囲
 
