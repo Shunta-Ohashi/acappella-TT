@@ -55,6 +55,32 @@ export const getPublicLiveTimetableSummary = (stage: LiveTimetableStageView) => 
   return { entries, current, next, following, nextPerformance }
 }
 
+const subMillisecondPart = (timestamp: string) =>
+  Number(`0.${/:\d{2}\.\d{3}(\d+)/.exec(timestamp)?.[1] ?? '0'}`)
+
+export const getPublicLiveProgressNotices = (stage: LiveTimetableStageView) => {
+  const notices = stage.entries.flatMap(entry => {
+    const subject = entry.kind === 'break' ? '休憩' : `${entry.displayName}の演奏`
+    // For the same entry and timestamp, put its ending first in the display.
+    const changes = [
+      ['end', entry.actualEndedAt, '終了しました'],
+      ['start', entry.actualStartedAt, '始まりました'],
+    ] as const
+    return changes.flatMap(([phase, timestamp, action]) => timestamp === null ? [] : [{
+      key: `${entry.position}-${phase}`,
+      position: entry.position,
+      timestamp,
+      milliseconds: Date.parse(timestamp),
+      message: `${subject}が${action}`,
+    }])
+  })
+  // PostgreSQL timestamps can retain digits below the precision of Date.parse.
+  return notices.sort((left, right) =>
+    right.milliseconds - left.milliseconds ||
+    subMillisecondPart(right.timestamp) - subMillisecondPart(left.timestamp) ||
+    right.position - left.position)
+}
+
 export const formatPublicLivePlannedMinute = (minute: number): string => {
   const day = Math.floor(minute / (24 * 60))
   const time = formatMinuteAsLocalTime(minute)

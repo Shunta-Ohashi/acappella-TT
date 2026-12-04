@@ -1,3 +1,8 @@
+html:has(.public-live),
+body:has(.public-live) {
+  min-width: 0;
+}
+
 .public-live {
   --public-live-active-background: #edf5ff;
   --public-live-active-border: #a8c5ee;
@@ -217,6 +222,55 @@
   line-height: 1.25;
 }
 
+.public-live-notices {
+  padding: 0;
+}
+
+.public-live-notices summary {
+  min-height: 2.75rem;
+  padding: 0.7rem 0.9rem;
+  border-radius: inherit;
+  cursor: pointer;
+  font-size: 0.95rem;
+  font-weight: 700;
+}
+
+.public-live-notices-content {
+  padding: 0 0.9rem 0.75rem;
+  color: #4a5568;
+  font-size: 0.85rem;
+}
+
+.public-live-notices-content p,
+.public-live-notices-content ol {
+  margin: 0;
+}
+
+.public-live-notices-content ol {
+  padding: 0;
+  list-style: none;
+}
+
+.public-live-notices-content li {
+  display: grid;
+  grid-template-columns: max-content minmax(0, 1fr);
+  gap: 0.1rem 0.65rem;
+  padding: 0.45rem 0;
+  border-top: 1px solid #e2e8f0;
+}
+
+.public-live-notices-content time {
+  font-variant-numeric: tabular-nums;
+}
+
+.public-live-notices-content button {
+  margin-bottom: 0.45rem;
+}
+
+.public-live-notices-content button:focus-visible {
+  outline-color: var(--public-live-active-text);
+}
+
 .public-live-status {
   padding: 0.2rem 0.5rem;
   border-radius: 0.5rem;
@@ -313,6 +367,10 @@
 
   .public-live-upcoming-time {
     justify-content: flex-start;
+  }
+
+  .public-live-notices-content li {
+    grid-template-columns: minmax(0, 1fr);
   }
 
   .public-live-entries li {

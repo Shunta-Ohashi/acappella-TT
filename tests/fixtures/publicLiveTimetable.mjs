@@ -98,16 +98,33 @@ export const createPublicLiveFixture = (publicId = publicLiveFixtureId) => ({
       })],
     }),
     stage(5, 0, '長い名称の例', {
+      plannedStartTime: '23:15',
       progressStatus: 'in_progress',
-      currentEntryPosition: 0,
-      nextEntryPosition: 1,
-      nextPerformancePosition: 1,
+      currentEntryPosition: 3,
+      nextEntryPosition: 4,
+      nextPerformancePosition: 4,
       entries: [
-        entry(0, '星降る夜に歌うハーモニー合唱団 MidnightHarmonyWithoutAnySpaces', 720, 740, {
-          status: 'in_progress', actualStartedAt: '2026-11-27T03:02:00Z',
+        entry(0, 'ナイト・ノート', 1395, 1410, {
+          status: 'completed',
+          actualStartedAt: '2026-11-27T14:15:00Z',
+          actualEndedAt: '2026-11-27T14:30:00Z',
         }),
-        entry(1, 'スカイライン', 740, 760),
-        entry(2, '星をつなぐ歌声 SingAcrossATimelessSkyWithoutAnySpaces', 760, 780),
+        entry(1, 'スターライト・コーラス', 1410, 1428, {
+          status: 'completed',
+          actualStartedAt: '2026-11-27T14:30:00Z',
+          actualEndedAt: '2026-11-27T14:48:00Z',
+        }),
+        entry(2, '休憩', 1428, 1447, {
+          kind: 'break',
+          status: 'completed',
+          actualStartedAt: '2026-11-27T14:48:00Z',
+          actualEndedAt: '2026-11-27T15:07:00Z',
+        }),
+        entry(3, '星降る夜に歌うハーモニー合唱団 MidnightHarmonyWithoutAnySpaces', 1447, 1467, {
+          status: 'in_progress', actualStartedAt: '2026-11-27T15:07:00Z',
+        }),
+        entry(4, 'スカイライン', 1467, 1487),
+        entry(5, '星をつなぐ歌声 SingAcrossATimelessSkyWithoutAnySpaces', 1487, 1507),
       ],
     }),
     stage(6, 0, '休憩中の例', {
