@@ -35,7 +35,7 @@ const LATER_VERSIONS = {
   liveTimetableOperatorUi: '20261021050414',
   liveTimetablePublicViewManagement: '20261127141022',
   liveTimetablePublicViewExecuteGuard: '20261202060505',
-  liveWebPushPilot: '20261204042656',
+  liveWebPushPilot: '20261204052854',
 }
 
 const createInspection = ({

@@ -4075,7 +4075,7 @@ test('migration実ファイルはAuth→Cloud Event→RPC/権限変更の依存�
   assert.ok(migrations.indexOf('20261127141022_live_timetable_public_view_management.sql') <
     migrations.indexOf('20261202060505_live_timetable_public_view_execute_guard.sql'))
   assert.ok(migrations.indexOf('20261202060505_live_timetable_public_view_execute_guard.sql') <
-    migrations.indexOf('20261204042656_live_web_push_pilot.sql'))
+    migrations.indexOf('20261204052854_live_web_push_pilot.sql'))
   assert.equal(migrations.includes('20261007120000_cloud_event_persistence.sql'), false)
 
   for (const migration of migrations) {

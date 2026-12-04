@@ -843,7 +843,7 @@
 - ホーム画面の入口、Service Worker、Stage単位の登録・解除、テスト送信コマンド、通知タップ後の
   投影版照合を追加した。公開停止時も端末に保持した公開座標から登録を解除できる。閲覧時の投影版を
   登録要求でも照合する。進行のお知らせと30秒の画面更新は既存の閲覧処理を使う。
-- ローカルの migration #19 `20261204042656_live_web_push_pilot.sql` に端末購読・Stage登録・
+- migration #19 に端末購読・Stage登録・
   テスト送信試行を追加した。試験コードを持つ少数端末を1件の合成Eventに登録し、認可されたOwnerが
   選んだ1台へ手動で固定文面を送る。送信前に試行を消費し、1通知・1端末につき3回と元の3分期限で止める。
   進行操作への連動、定期配送、定期的な試験データ掃除は後続。
@@ -853,9 +853,25 @@
 - Nodeテスト2,068件、型検査、lint、build、DenoのEdge Function型検査5件が成功した。
   合成APIを使う幅375pxのChromeで、入口、登録、公開停止中の解除、古い投影のリンクと現在の
   投影のリンクを確認した。DenoでFCM・Apple向けに暗号化した送信リクエストを生成し、外部送信せず検証した。
-- 専用Hosted・固定Previewへの反映とAndroid・iPhoneの実通知は未実施。次は、初回push前の対象ブランチの
-  自動配備停止と、ブランチ専用Preview変数3件の再取得・照合から進める。この時点では専用Hostedの
-  適用記録は#18まで。試験の送信手順は[Web Push設計書](live-tt-web-push-design.md#ローカル試験実装と送信方法)を参照。
+- 2026-12-04 JST、`9090997` で試験ブランチだけの自動配備を一時停止して初回pushし、Vercelで配備0件を
+  確認した。ブランチ専用Preview変数3件を作成し、個別に再取得して専用SupabaseのURLと公開鍵、
+  `VITE_CLOUD_REQUIRED=true` を照合した。`4efad49` で一時停止をrevertし、暫定Previewは
+  `dpl_VrckmssTHGr4qY3rmcbcxDDDNU2w` でREADY。固定ホストは
+  `acappella-tt-live-test-git-feature-live-we-433de8-shunta-ohashi.vercel.app`。
+- 専用DBへの直接接続がPoolerの5432／6543ともにタイムアウトしたため、隔離したCLIのdry-runを停止した。
+  #18までの履歴と試験schema／RPCが未作成の状態を読んだ後、検証済みのSQLを管理APIで専用Projectに
+  一度適用した。管理APIが採番した `20261204052854_live_web_push_pilot.sql` にファイル名と履歴チェックを
+  揃えた。旧名は `20261204042656_live_web_push_pilot.sql`、SQLのSHA-256は両名とも
+  `5057ED6F39671B94F7CB9E44DDAE8FF0F3C58529BC7786C3A3413317B591DB0F`。
+  19件の適用履歴、試験テーブル3件のRLS、RPC 3件の実効権限と登録0件を確認した。
+  専用の `live-web-push-pilot` Edge Functionはversion 1でACTIVE。
+- 合成Event「【検証用】公開Liveスマホ確認」の「公開確認Stage」を試験対象とする。既存の公開状態を
+  利用して手動送信する。Android・iPhoneの実通知は未実施。試験の送信手順は
+  [Web Push設計書](live-tt-web-push-design.md#ローカル試験実装と送信方法)を参照。
+- 最初のREADY配備では、固定ホストの配信JavaScriptに専用SupabaseのURLと公開鍵が入っていること、
+  Manifest・Service Workerが配信されていることを短時間の認証付きアクセスで確認し、そのアクセスを取り消した。
+  本人の承認を受け、上記固定ホスト1件に今回のAndroid試験中だけVercelの保護例外を追加した。
+  試験終了時は追加した例外を取り消し、Cookieなしで再び保護されることを確認する。
 
 ## 9. 新しいチャットでの再開と作業範囲
 
