@@ -7,6 +7,7 @@ import type {
 } from '../live/liveTimetableRepository.ts'
 import { formatLiveTimetableTimestamp } from '../live/liveTimetablePresentation.ts'
 import { resolvePublicLiveTimetableRoute } from '../live/liveTimetableRouting.ts'
+import { readLivePushStage, resolveLivePushStage } from '../live/liveWebPushRoute.ts'
 import { createPublicLiveTimetableReader } from '../live/publicLiveTimetableClient.ts'
 import {
   formatPublicLivePlannedMinute,
@@ -20,6 +21,7 @@ import {
   initialPublicLiveTimetableState,
   type PublicLiveTimetableState,
 } from '../live/publicLiveTimetableSync.ts'
+import { ClosedLivePushRegistrations, LivePushRegistration } from './LivePushRegistration.tsx'
 import './PublicLiveTimetablePage.css'
 
 const subscribeToHash = (notify: () => void) => {
@@ -245,10 +247,16 @@ function PublicLiveTimetableView({ publicId, config }: {
   publicId: string
   config: EnabledCloudConfig
 }) {
+  const [notificationStage] = useState(() => readLivePushStage(window.location.search))
   const [view, setView] = useState<{
     state: PublicLiveTimetableState
     selection: PublicLiveTimetableSelection
-  }>({ state: initialPublicLiveTimetableState, selection: {} })
+    selectionMode: 'ordinary' | 'notification' | 'choose'
+  }>({
+    state: initialPublicLiveTimetableState,
+    selection: {},
+    selectionMode: notificationStage ? 'notification' : 'ordinary',
+  })
   const syncRef = useRef<ReturnType<typeof createPublicLiveTimetableSync> | null>(null)
 
   useEffect(() => {
@@ -263,10 +271,17 @@ function PublicLiveTimetableView({ publicId, config }: {
           if (!timetable || timetable === previous.state.timetable || lastFetchedAt === undefined) {
             return { ...previous, state }
           }
+          if (previous.selectionMode === 'notification' && notificationStage) {
+            const matched = resolveLivePushStage(timetable, notificationStage)
+            if (matched) return { state, selectionMode: 'notification', selection: matched }
+            return { state, selectionMode: 'choose', selection: {} }
+          }
+          if (previous.selectionMode === 'choose') return { ...previous, state }
           const { day, stage } = resolvePublicLiveTimetableSelection(
             timetable, previous.selection, lastFetchedAt,
           )
-          return { state, selection: { dayPosition: day?.position, stagePosition: stage?.position } }
+          return { state, selectionMode: 'ordinary',
+            selection: { dayPosition: day?.position, stagePosition: stage?.position } }
         })
       },
     })
@@ -275,6 +290,14 @@ function PublicLiveTimetableView({ publicId, config }: {
       sync.setAvailability(document.visibilityState === 'visible', navigator.onLine)
     }
     const pause = () => sync.setAvailability(false, navigator.onLine)
+    const onNotificationClick = (event: MessageEvent) => {
+      if (event.data?.type === 'live-push-reload' && event.data.url === window.location.href &&
+        event.source instanceof ServiceWorker &&
+        event.source.scriptURL === new URL('/live-push-worker.js', window.location.origin).href) {
+        window.location.reload()
+      }
+    }
+    navigator.serviceWorker?.addEventListener('message', onNotificationClick)
     document.addEventListener('visibilitychange', updateAvailability)
     window.addEventListener('online', updateAvailability)
     window.addEventListener('offline', updateAvailability)
@@ -284,20 +307,27 @@ function PublicLiveTimetableView({ publicId, config }: {
     return () => {
       sync.dispose()
       syncRef.current = null
+      navigator.serviceWorker?.removeEventListener('message', onNotificationClick)
       document.removeEventListener('visibilitychange', updateAvailability)
       window.removeEventListener('online', updateAvailability)
       window.removeEventListener('offline', updateAvailability)
       window.removeEventListener('pageshow', updateAvailability)
       window.removeEventListener('pagehide', pause)
     }
-  }, [config, publicId])
+  }, [config, notificationStage, publicId])
 
-  const { state, selection } = view
+  const { state, selection, selectionMode } = view
   const { timetable, lastFetchedAt } = state
   const date = lastFetchedAt === undefined ? undefined : new Date(lastFetchedAt)
   const selected = timetable && lastFetchedAt !== undefined
     ? resolvePublicLiveTimetableSelection(timetable, selection, lastFetchedAt)
     : undefined
+  const choosing = selectionMode === 'choose'
+  const selectedDay = choosing
+    ? selected?.days.find(day => day.position === selection.dayPosition)
+    : selected?.day
+  const selectedStage = choosing ? undefined : selected?.stage
+  const availableStages = selectedDay ? selected?.stages ?? [] : []
   const statusMessage = describeSyncStatus(state)
 
   return (
@@ -317,49 +347,66 @@ function PublicLiveTimetableView({ publicId, config }: {
           ) : '—'}</span>
           {timetable && <span>表示時刻 {timetable.timeZone}</span>}
         </div>
-        {selected?.day && (
+        {selected && (selectedDay || choosing) && (
           <section className="public-live-filters" aria-label="表示対象">
             <label>
               開催日
               <select
-                value={selected.day.position}
+                value={selectedDay?.position ?? ''}
                 onChange={event => {
                   const dayPosition = Number(event.currentTarget.value)
-                  setView(previous => ({ ...previous, selection: { dayPosition } }))
+                  setView(previous => ({ ...previous, selection: { dayPosition },
+                    selectionMode: choosing ? 'choose' : 'ordinary' }))
                 }}
               >
+                {choosing && <option value="" disabled>開催日を選択</option>}
                 {selected.days.map(day => <option key={day.position} value={day.position}>{day.date}</option>)}
               </select>
             </label>
             <label>
               Stage
               <select
-                disabled={!selected.stage}
-                value={selected.stage?.position ?? ''}
+                disabled={availableStages.length === 0}
+                value={selectedStage?.position ?? ''}
                 onChange={event => {
                   const stagePosition = Number(event.currentTarget.value)
                   setView(previous => ({
                     ...previous,
-                    selection: { dayPosition: selected.day?.position, stagePosition },
+                    selectionMode: 'ordinary',
+                    selection: { dayPosition: selectedDay?.position, stagePosition },
                   }))
                 }}
               >
-                {!selected.stage && <option value="">Stageなし</option>}
-                {selected.stages.map(stage => <option key={stage.position} value={stage.position}>{stage.name}</option>)}
+                {!selectedStage && <option value="" disabled>
+                  {availableStages.length ? 'Stageを選択' : 'Stageなし'}
+                </option>}
+                {availableStages.map(stage => <option key={stage.position} value={stage.position}>{stage.name}</option>)}
               </select>
             </label>
           </section>
         )}
         <div role="status">
           {statusMessage && <p className="public-live-message" data-status={state.status}>{statusMessage}</p>}
+          {choosing && timetable && <p className="public-live-message">通知の対象が変更されました。開催日とStageを選び直してください。</p>}
         </div>
       </header>
+      {state.status === 'unavailable' && <ClosedLivePushRegistrations config={config} publicId={publicId} />}
       {timetable && selected && (
         <>
-          {!selected.day && <p className="public-live-panel">開催日がありません。</p>}
-          {selected.stage
-            ? <StageProgress stage={selected.stage} timeZone={timetable.timeZone} />
-            : selected.day && <p className="public-live-panel">この開催日にStageはありません。</p>}
+          {!selected.days.length && <p className="public-live-panel">開催日がありません。</p>}
+          {selectedStage
+            ? <>
+              <StageProgress stage={selectedStage} timeZone={timetable.timeZone} />
+              {state.status === 'ready' && (
+                <LivePushRegistration
+                  key={`${selectedStage.eventDayPosition}-${selectedStage.position}-${selectedStage.projectionVersion}`}
+                  config={config} publicId={publicId} projectionVersion={selectedStage.projectionVersion}
+                  dayPosition={selectedStage.eventDayPosition} stagePosition={selectedStage.position}
+                />
+              )}
+            </>
+            : selectedDay && availableStages.length === 0 &&
+              <p className="public-live-panel">この開催日にStageはありません。</p>}
         </>
       )}
     </main>

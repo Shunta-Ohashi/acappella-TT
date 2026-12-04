@@ -4042,7 +4042,7 @@ test('migration実ファイルはAuth→Cloud Event→RPC/権限変更の依存�
   ))).filter(name => name.endsWith('.sql')).sort()
   const versions = migrations.map(name => name.split('_', 1)[0])
 
-  assert.equal(migrations.length, 18)
+  assert.equal(migrations.length, 19)
   assert.equal(new Set(versions).size, versions.length)
   assert.ok(migrations.indexOf('20261007_auth_workspace.sql') <
     migrations.indexOf('20261008110000_cloud_event_persistence.sql'))
@@ -4074,6 +4074,8 @@ test('migration実ファイルはAuth→Cloud Event→RPC/権限変更の依存�
     migrations.indexOf('20261127141022_live_timetable_public_view_management.sql'))
   assert.ok(migrations.indexOf('20261127141022_live_timetable_public_view_management.sql') <
     migrations.indexOf('20261202060505_live_timetable_public_view_execute_guard.sql'))
+  assert.ok(migrations.indexOf('20261202060505_live_timetable_public_view_execute_guard.sql') <
+    migrations.indexOf('20261204042656_live_web_push_pilot.sql'))
   assert.equal(migrations.includes('20261007120000_cloud_event_persistence.sql'), false)
 
   for (const migration of migrations) {

@@ -1,8 +1,9 @@
 # 公開 Live の Web Push 設計案
 
-2026-12-03 JST 時点の後続 Feature。追加費用をかけず、専用 Supabase Project
+追加費用をかけず、専用 Supabase Project
 `sqrbioyjhxoehbmacujf` と専用 Vercel の Preview で、合成 Event を使って少数端末から検証する。
-本番導入は保留。今回の作業は設計まで。
+本番導入は保留。進行のお知らせは PR #81 で統合済み。試験実装と実機の結果は
+[引き継ぎ](handoff.md#web-pushの試験実装) に記録する。
 
 ## 現行の契約と共通化の範囲
 
@@ -71,8 +72,9 @@ Web アプリと Android Chrome。Apple Developer Program への登録は不要�
 
 - 後続 migration で非公開スキーマに、端末購読、Event／Stage ごとの登録、進行通知の送信待ち
   （outbox）、宛先別の試行状態を設ける。購読管理の Edge Function は公開 ID と開催日／Stage
-  position を検証し、実効公開中の対象を DB 上で特定する。購読は解決した内部 Stage と投影版に
-  結び付ける。投影の差替え時は別 Stage として扱い、再登録を求める。
+  position と閲覧時の投影版を検証し、実効公開中の対象を DB 上で特定する。同じ位置で投影が
+  差し替わった場合は登録を拒否する。購読は解決した内部 Stage と投影版に結び付ける。
+  投影の差替え時は別 Stage として扱い、再登録を求める。
 - OAuth や既存の運営者セッションを公開閲覧・端末登録の前提にしない。初回にインストール単位の
   推測困難な管理トークンを作り、サーバーはハッシュを保持する。同じトークンで再試行可能な登録・
   解除にし、他の端末の購読は参照・更新させない。購読の更新で既存の宛先を上書きする場合も管理権限を
@@ -178,8 +180,9 @@ Web アプリと Android Chrome。Apple Developer Program への登録は不要�
    [匿名端末からの到達確認](#匿名端末からの到達確認)を行う。
    既存の `feature/live-tt-operator-ui`、対応する固定 Preview、Production は保持する。
    [Vercel の固定ブランチ URL](https://vercel.com/docs/deployments/generated-urls)
-3. **初回の完了条件**。本人を含む少数で、iPhone のホーム画面 Web アプリ1台以上と Android Chrome
-   1台以上を使う。合成 Event の Stage を任意登録し、通常閲覧もできることを確認する。
+3. **最初の実機到達点は本人の Android Chrome 1台**。iPhone のホーム画面 Web アプリにも対応し、
+   iPhone 実機検証は後日、利用を案内する前に同じ手順を1台以上で行う。
+   合成 Event の Stage を任意登録し、通常閲覧もできることを確認する。
    アプリやタブを前面から外してテスト通知を受け、タップで同じ固定ホストの対象 Stage が開き、
    新規の公開 read から最新 TT が表示されることを確認する。各端末で解除し、サーバーで宛先が
    対象外になり、同じ経路から別 ID のテスト通知を発行しても配送候補0件となることを確認する。
@@ -197,6 +200,43 @@ Web アプリと Android Chrome。Apple Developer Program への登録は不要�
    同じ期限切れリースを並行回収する試験を行い、消費済み試行が戻らず、3試行または元の期限に達すると
    外部送信が止まることを確認する。PR 1 の検証用ブランチを保持し、合意後に新候補へ更新して
    試験 origin を継続する。送信先や端末が変わる場合は記録し直す。
+
+### ローカル試験実装と送信方法
+
+- `/?view=live-home` がホーム画面アプリの入口。固定ホストの合成 Event の通常共有リンクを開いて、
+  Stageを選択する。通知の登録には試験コードを入力する。公開画面とService WorkerはLiveデータを
+  キャッシュしない。端末に保持する登録情報は管理トークンと公開座標に限り、公開終了時の解除にも
+  使う。Stage解除でブラウザーの共有購読は停止しない。
+- 専用ProjectのEdge Function名は `live-web-push-pilot`。試験環境へ反映する段階で、この関数だけ、
+  匿名登録を扱えるよう `verify_jwt=false` で配備する。登録は合成Eventの公開ID・固定origin・
+  試験コードに限定する。固定originはCORSの制御にも使う。送信は有効なSupabaseユーザーJWT、
+  試験担当者のUUID、対象WorkspaceのOwner権限をすべて確認する。
+- Edge側の環境変数は `LIVE_PUSH_PILOT_ORIGIN`、`LIVE_PUSH_PILOT_PUBLIC_ID`、
+  `LIVE_PUSH_PILOT_OPERATOR_ID`、`LIVE_PUSH_PILOT_ENROLLMENT_CODE`、
+  `LIVE_PUSH_VAPID_PUBLIC_KEY`、`LIVE_PUSH_VAPID_PRIVATE_KEY`、`LIVE_PUSH_VAPID_SUBJECT`。
+  試験コードは32バイトの乱数を16進小文字にした64桁。VAPIDに試験専用の固定鍵を使い、秘密鍵・
+  試験コード・運営JWT・宛先URLをログやGitに残さない。初期のHTTPS送信先はChromeのFCMとAppleの
+  Pushサービスに制限し、実端末で得た宛先の互換性を試験時に確認する。
+- 試験コードによる新規端末登録は同じ試験Eventの現行投影で最大4台。端末登録の有効期間は7日。
+  ブラウザー側の保存データを消去して管理トークンを失った場合、既存の購読を新しいトークンで
+  上書きできない。試験設定を更新する場合は専用Previewと端末の購読を照合し、必要に応じて
+  ブラウザーのサイト設定から準備し直す。
+- 送信したい端末1台の `試験端末ID` を登録済みの画面で確認する。送信コマンドには
+  `LIVE_PUSH_SUPABASE_URL`、`LIVE_PUSH_SUPABASE_PUBLISHABLE_KEY`、
+  `LIVE_PUSH_OPERATOR_ACCESS_TOKEN` を実行環境だけに渡す。
+
+  ```text
+  node scripts/sendLiveWebPushPilot.mjs --public-id <公開ID> --device-id <試験端末ID> --projection-version <投影版> --day <開催日position> --stage <Stage position>
+  ```
+
+  初回送信は固定文面1通。試行結果が不明または `retry` のときは、当初の `notificationId` を
+  `--notification-id` に指定して再試行する。`accepted` はpushサービスの受付で、端末表示は実機で確認する。
+  試験送信でも3分・3回の制約を使う。公開の切替・投影・端末購読・Stage再登録で途中の試行を引き継がない。
+  Pilotでは公開管理revisionを照合するため、担当変更などで管理revisionが進んだ場合も古い試行を停止する。
+  定期実行、進行用outbox、試験データの定期掃除は後続。Hosted試験の終了時に対象を識別して試験データを掃除する。
+- ローカルでは `node --test tests/liveWebPushPilot.test.mjs tests/publicLiveTimetable.test.mjs`、
+  Denoの型検査、全migrationを適用した使い捨てDBで `supabase/tests/live_web_push_pilot.sql` を使う。
+  SQL試験は合成データを使うため、専用Hostedや既存のローカルDBで実行しない。
 
 ### 試験ブランチの初回Preview準備
 

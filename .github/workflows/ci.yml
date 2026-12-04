@@ -97,3 +97,10 @@ jobs:
           --frozen
           --config supabase/functions/create-live-timetable/deno.json
           supabase/functions/create-live-timetable/index.ts
+
+      - name: Check Live Web Push Pilot Edge Function
+        run: >-
+          deno check
+          --frozen
+          --config supabase/functions/live-web-push-pilot/deno.json
+          supabase/functions/live-web-push-pilot/index.ts
