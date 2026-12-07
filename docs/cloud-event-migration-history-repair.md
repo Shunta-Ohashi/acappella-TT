@@ -116,6 +116,11 @@ base file. Earlier development revisions had a weaker snapshot CHECK. Therefore
 the old history entry alone is not sufficient: a failed strict CHECK or any
 other catalog mismatch is an unknown state and must not be repaired.
 
+The Web Push Pilot migration `20261204052854` is outside this helper's catalog
+coverage. If its version is recorded, check, apply, and resume stop with
+`UNKNOWN_STATE` and an empty repair plan. Keep the Pilot history row in place.
+Investigate its catalog separately before attempting any history repair.
+
 ## State decision table
 
 | State | History and catalog | Action |
@@ -219,7 +224,7 @@ GRANTs, unsafe role memberships or custom roles, and unsafe function default
 privileges, then rerun the migration; migrations do not alter shared custom
 roles automatically.
 
-All eighteen repository migrations have one explicit `BEGIN` / `COMMIT` boundary.
+All repository migrations have one explicit `BEGIN` / `COMMIT` boundary.
 A failure rolls back the DDL, DML, and ACL changes made by that migration. The
 Supabase CLI migration-history write is a separate runner responsibility, so a
 failed run must still be checked in both the PostgreSQL catalog and
@@ -493,6 +498,7 @@ version as applied. This temporary file is needed only to manufacture an
    - `20261021050414_live_timetable_operator_ui.sql`
    - `20261127141022_live_timetable_public_view_management.sql`
    - `20261202060505_live_timetable_public_view_execute_guard.sql`
+   - `20261204052854_live_web_push_pilot.sql`
 
 The temporary old migration is exclusively an artificial disposable-exercise
 fixture. Never create it during production or staging repair, never commit or

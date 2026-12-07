@@ -8,9 +8,11 @@ import {
   resolveLiveTimetableHash,
   resolvePublicLiveTimetableRoute,
 } from './live/liveTimetableRouting.ts'
+import { isLivePushHome } from './live/liveWebPushRoute.ts'
 import './index.css'
 
 const root = createRoot(document.getElementById('root')!)
+const livePushHome = isLivePushHome(window.location.search)
 const startupMode = resolveAppStartupMode({
   isPublicLive: resolvePublicLiveTimetableRoute(
     window.location.search, window.location.hash,
@@ -19,6 +21,17 @@ const startupMode = resolveAppStartupMode({
   cloudStatus: cloudConfig.status,
 })
 const requestedLiveRoute = resolveLiveTimetableHash(window.location.hash)
+
+if (livePushHome || startupMode === 'public-live') {
+  const manifest = document.createElement('link')
+  manifest.rel = 'manifest'
+  manifest.href = '/live-push.webmanifest'
+  document.head.append(manifest)
+  const appleIcon = document.createElement('link')
+  appleIcon.rel = 'apple-touch-icon'
+  appleIcon.href = '/live-push-192.png'
+  document.head.append(appleIcon)
+}
 
 const renderAppStartupError = () => {
   root.render(
@@ -29,7 +42,11 @@ const renderAppStartupError = () => {
   )
 }
 
-if (startupMode === 'public-live') {
+if (livePushHome) {
+  void import('./components/LivePushHome.tsx').then(({ LivePushHome }) => {
+    root.render(<StrictMode><LivePushHome /></StrictMode>)
+  }).catch(renderAppStartupError)
+} else if (startupMode === 'public-live') {
   void import('./components/PublicLiveTimetablePage.tsx').then(({ PublicLiveTimetablePage }) => {
     root.render(
       <StrictMode>
