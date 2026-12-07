@@ -28,12 +28,14 @@ const registrationPrefix = (publicId: string) => `live-push-v1:registration:${pu
 const registrationKey = (publicId: string, target: LivePushStage) =>
   `${registrationPrefix(publicId)}${target.projectionVersion}:${target.dayPosition}:${target.stagePosition}`
 
-// Keep only public coordinates so removal remains available while the TT is closed.
-export const rememberLivePushRegistration = (publicId: string, target: LivePushStage) =>
-  setLivePushStorage(registrationKey(publicId, target), '1')
+function keepRegistration(key: string) {
+  if (!getLivePushStorage(key) && !setLivePushStorage(key, '1')) {
+    throw new Error('Unable to save Live Push removal information')
+  }
+}
 
-export const forgetLivePushRegistration = (publicId: string, target: LivePushStage) => {
-  try { localStorage.removeItem(registrationKey(publicId, target)) } catch { /* Storage is unavailable. */ }
+function forgetRegistration(key: string) {
+  try { localStorage.removeItem(key) } catch { /* Storage is unavailable. */ }
 }
 
 export const readLivePushRegistrations = (publicId: string): LivePushStage[] => {
@@ -80,6 +82,44 @@ export interface PilotReply {
   subscriptionCurrent?: boolean
   deviceId?: string
 }
+
+type RegistrationTarget = LivePushStage & { publicId: string; token: string }
+type RegistrationChange = RegistrationTarget & (
+  { action: 'register'; enrollmentCode: string; subscription?: PushSubscriptionJSON } |
+  { action: 'unregister' }
+)
+
+const rejectedRegistrationCodes = new Set([
+  'capacity', 'enrollment_denied', 'invalid_request', 'invalid_subscription', 'subscription_unavailable', 'target_changed',
+])
+
+function withRegistrationLock(target: RegistrationTarget, perform: (key: string) => Promise<PilotReply>) {
+  const key = registrationKey(target.publicId, target)
+  return navigator.locks.request(key, () => perform(key))
+}
+
+export const readLivePushRegistrationStatus = (
+  config: EnabledCloudConfig, target: RegistrationTarget, endpoint?: string,
+) => withRegistrationLock(target, async key => {
+  const result = await requestLivePush(config, { ...target, action: 'status', endpoint })
+  // Recover coordinates omitted by an earlier client while the target is still public.
+  if (result.registered === true && !result.code) keepRegistration(key)
+  return result
+})
+
+export const changeLivePushRegistration = (config: EnabledCloudConfig, request: RegistrationChange) =>
+  withRegistrationLock(request, async key => {
+    const registering = request.action === 'register'
+    const previouslySaved = getLivePushStorage(key) !== undefined
+    // The server may commit even if the client never receives a response.
+    if (registering) keepRegistration(key)
+    const result = await requestLivePush(config, request)
+    if ((!registering && result.registered === false && !result.code) ||
+      (registering && !previouslySaved && result.code && rejectedRegistrationCodes.has(result.code))) {
+      forgetRegistration(key)
+    }
+    return result
+  })
 
 export const requestLivePush = async (
   config: EnabledCloudConfig,

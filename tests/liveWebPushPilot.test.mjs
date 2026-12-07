@@ -3,6 +3,9 @@ import { readFileSync } from 'node:fs'
 import test from 'node:test'
 import { runInNewContext } from 'node:vm'
 import {
+  changeLivePushRegistration, readLivePushRegistrations, readLivePushRegistrationStatus,
+} from '../src/live/liveWebPushClient.ts'
+import {
   createLivePushClickUrl, readLiveHomeLink, readLivePushStage, resolveLivePushStage,
 } from '../src/live/liveWebPushRoute.ts'
 import { handlePilotRequest, readPilotConfig, readPushEndpoint } from '../supabase/functions/live-web-push-pilot/pilot.ts'
@@ -81,6 +84,104 @@ test('匿名登録と解除は端末管理トークンをハッシュ化して�
   assert.equal(calls[1].args.p_endpoint, null)
 })
 
+const clientConfig = { supabaseUrl: origin, supabasePublishableKey: 'synthetic' }
+const clientTarget = { ...target, publicId, token }
+const registerRequest = { ...clientTarget, action: 'register', enrollmentCode, subscription }
+const unregisterRequest = { ...clientTarget, action: 'unregister' }
+const storedTargets = () => readLivePushRegistrations(publicId)
+
+function mockRegistrationClient(t, reply) {
+  const entries = new Map()
+  const storage = {
+    get length() { return entries.size },
+    key: index => [...entries.keys()][index] ?? null,
+    getItem: key => entries.get(key) ?? null,
+    setItem: (key, value) => entries.set(key, value),
+    removeItem: key => entries.delete(key),
+  }
+  const originalStorage = Object.getOwnPropertyDescriptor(globalThis, 'localStorage')
+  Object.defineProperty(globalThis, 'localStorage', { configurable: true, value: storage })
+  t.after(() => {
+    if (originalStorage) Object.defineProperty(globalThis, 'localStorage', originalStorage)
+    else Reflect.deleteProperty(globalThis, 'localStorage')
+  })
+  const queues = new Map()
+  t.mock.getter(globalThis, 'navigator', () => ({ locks: {
+    request: (key, callback) => {
+      const result = (queues.get(key) ?? Promise.resolve()).then(callback)
+      queues.set(key, result.catch(() => {}))
+      return result
+    },
+  } }))
+  t.mock.method(globalThis, 'fetch', async (_url, options) => Response.json(await reply(JSON.parse(options.body))))
+  return storage
+}
+
+test('登録は応答が失われても公開停止後の解除情報を残す', async t => {
+  let registered = false
+  mockRegistrationClient(t, request => {
+    if (request.action === 'register') {
+      assert.deepEqual(storedTargets(), [target], '解除情報を送信前に保存する')
+      registered = true
+      throw new Error('response lost after commit')
+    }
+    assert.equal(request.action, 'unregister')
+    assert.equal(registered, true)
+    registered = false
+    return { registered }
+  })
+  await assert.rejects(changeLivePushRegistration(clientConfig, registerRequest), /response lost/)
+  assert.deepEqual(storedTargets(), [target])
+  await changeLivePushRegistration(clientConfig, unregisterRequest)
+  assert.equal(registered, false)
+  assert.deepEqual(storedTargets(), [])
+})
+
+test('登録を拒否されたときは新規の解除情報だけを取り除く', async t => {
+  mockRegistrationClient(t, request => request.action === 'status'
+    ? { registered: true, subscriptionCurrent: true }
+    : { code: 'enrollment_denied' })
+  await changeLivePushRegistration(clientConfig, registerRequest)
+  assert.deepEqual(storedTargets(), [])
+  await readLivePushRegistrationStatus(clientConfig, clientTarget, subscription.endpoint)
+  assert.deepEqual(storedTargets(), [target], '旧クライアントで欠けた解除情報を登録状態から復元する')
+  await changeLivePushRegistration(clientConfig, registerRequest)
+  assert.deepEqual(storedTargets(), [target])
+})
+
+test('解除情報を保存できない場合はサーバーに登録しない', async t => {
+  const storage = mockRegistrationClient(t, () => assert.fail('registration must not reach the server'))
+  storage.setItem = () => { throw new Error('storage unavailable') }
+  await assert.rejects(changeLivePushRegistration(clientConfig, registerRequest), /Unable to save Live Push/)
+})
+
+test('同じStageの再登録は解除応答を待つ。別のStageの登録は並行できる', async t => {
+  const removeStarted = Promise.withResolvers()
+  const finishRemoval = Promise.withResolvers()
+  const registered = new Set()
+  mockRegistrationClient(t, async request => {
+    if (request.action === 'unregister') {
+      registered.delete(request.stagePosition)
+      removeStarted.resolve()
+      await finishRemoval.promise
+      return { registered: false }
+    }
+    registered.add(request.stagePosition)
+    return { registered: true }
+  })
+  await changeLivePushRegistration(clientConfig, registerRequest)
+  const removing = changeLivePushRegistration(clientConfig, unregisterRequest)
+  await removeStarted.promise
+  const registering = changeLivePushRegistration(clientConfig, registerRequest)
+  const otherStage = { ...target, stagePosition: target.stagePosition + 1 }
+  await changeLivePushRegistration(clientConfig, { ...registerRequest, ...otherStage })
+  assert.deepEqual([...registered], [otherStage.stagePosition])
+  finishRemoval.resolve()
+  await Promise.all([removing, registering])
+  assert.deepEqual([...registered], [otherStage.stagePosition, target.stagePosition])
+  assert.deepEqual(storedTargets(), [otherStage, target])
+})
+
 test('テスト送信は認証後に確保した宛先のみ一度送り、外部受付を端末到達と区別する', async () => {
   const calls = []
   const done = await call('send_test', { deviceId, notificationId }, {
@@ -132,7 +233,7 @@ test('配送候補がない場合は外部通信がなく、429はRetry-Afterを
   assert.deepEqual(await result.json(), { status: 'retry', candidates: 1, attempt: 1 })
 })
 
-test('Service Workerは同じ通知IDをtagにし、安全な公開リンクだけを開く', async () => {
+test('Service WorkerはURLSearchParams.sizeがなくても安全な公開リンクだけを開く', async () => {
   const handlers = new Map()
   const notifications = []
   const navigated = []
@@ -145,8 +246,14 @@ test('Service Workerは同じ通知IDをtagにし、安全な公開リンクだ�
     registration: { showNotification: (...args) => { notifications.push(args) } },
     clients: { matchAll: () => [], openWindow: url => navigated.push(url) },
   }
+  class URLWithoutSearchParamsSize extends URL {
+    get searchParams() {
+      const params = super.searchParams
+      return { get: params.get.bind(params), getAll: params.getAll.bind(params), keys: params.keys.bind(params) }
+    }
+  }
   runInNewContext(readFileSync(new URL('../public/live-push-worker.js', import.meta.url), 'utf8'),
-    { self: worker, URL, Date })
+    { self: worker, URL: URLWithoutSearchParamsSize, Date })
   handlers.get('push')({
     waitUntil, data: { json: () => ({ kind: 'pilot-test', id: notificationId, url: href, expiresAt: Date.now() + 10000 }) },
   })
@@ -155,9 +262,12 @@ test('Service Workerは同じ通知IDをtagにし、安全な公開リンクだ�
   handlers.get('notificationclick')({ waitUntil, notification: { close() {}, data: notifications[0][1].data } })
   await pending
   assert.deepEqual(navigated, [href])
-  handlers.get('notificationclick')({
-    waitUntil, notification: { close() {}, data: { url: href.replace(origin, 'https://different.example.test') } },
-  })
+  const [path, hash] = href.split('#')
+  for (const url of [href.replace(origin, 'https://different.example.test'), `${path}&extra=1#${hash}`, `${path}&day=1#${hash}`]) {
+    pending = undefined
+    handlers.get('notificationclick')({ waitUntil, notification: { close() {}, data: { url } } })
+    assert.equal(pending, undefined)
+  }
   assert.deepEqual(navigated, [href])
   const reused = []
   worker.clients.matchAll = () => [{ url: href, postMessage: message => reused.push(message.type), focus: () => {} }]

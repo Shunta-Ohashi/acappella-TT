@@ -9,7 +9,7 @@ const readTarget = value => {
     for (const key of ['view', 'day', 'stage', 'projectionVersion']) {
       if (params.getAll(key).length !== 1) return undefined
     }
-    if (params.size !== 4 || params.get('view') !== 'live' ||
+    if (Array.from(params.keys()).length !== 4 || params.get('view') !== 'live' ||
       ['day', 'stage'].some(key => !/^(0|[1-9]\d{0,9})$/u.test(params.get(key)) ||
         Number(params.get(key)) > 2147483647)) return undefined
     const version = params.get('projectionVersion')

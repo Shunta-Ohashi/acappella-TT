@@ -2,8 +2,8 @@ import { useEffect, useRef, useState } from 'react'
 import type { EnabledCloudConfig } from '../cloud/supabaseClient.ts'
 import { createPublicLiveTimetableUrl } from '../live/liveTimetableRouting.ts'
 import {
-  forgetLivePushRegistration, getLivePushApplicationKey, getLivePushToken, readLivePushRegistrations,
-  readLivePushToken, registerLivePushWorker, rememberLiveLink, rememberLivePushRegistration, requestLivePush,
+  changeLivePushRegistration, getLivePushApplicationKey, getLivePushToken, readLivePushRegistrations,
+  readLivePushRegistrationStatus, readLivePushToken, registerLivePushWorker, rememberLiveLink, requestLivePush,
 } from '../live/liveWebPushClient.ts'
 import type { LivePushStage } from '../live/liveWebPushRoute.ts'
 
@@ -42,7 +42,7 @@ export function LivePushRegistration({ config, publicId, projectionVersion, dayP
       try {
         const { vapidPublicKey: key } = await requestLivePush(config, { action: 'config', publicId })
         if (!isCurrent() || !key || !/^B[A-Za-z0-9_-]{86}$/u.test(key)) return
-        if (!window.isSecureContext || !('serviceWorker' in navigator) || !('Notification' in window) ||
+        if (!window.isSecureContext || !navigator.locks || !('serviceWorker' in navigator) || !('Notification' in window) ||
           !('PushManager' in window)) {
           setPilot({ key, error: 'この環境では通知を登録できません。iPhoneではホーム画面に追加したWebアプリから開いてください。' })
           return
@@ -52,9 +52,9 @@ export function LivePushRegistration({ config, publicId, projectionVersion, dayP
         if (new URL(ready.active?.scriptURL ?? '/', location.origin).pathname !== '/live-push-worker.js') return
         const subscription = await ready.pushManager.getSubscription()
         const token = readLivePushToken()
-        const status = token ? await requestLivePush(config, {
-          ...input, action: 'status', token, endpoint: subscription?.endpoint,
-        }) : {}
+        const status = token
+          ? await readLivePushRegistrationStatus(config, { ...input, token }, subscription?.endpoint)
+          : {}
         if (isCurrent()) setPilot({ key, registration: ready, subscription,
           ...(status.code
             ? { error: errorMessages[status.code] ?? '登録状態を確認できません。時間をおいて開き直してください。' }
@@ -100,22 +100,20 @@ export function LivePushRegistration({ config, publicId, projectionVersion, dayP
       }
       const token = action === 'register' ? await getLivePushToken() : readLivePushToken()
       if (!token) throw new Error('No persistent device token')
-      const target = { projectionVersion, dayPosition, stagePosition }
-      const result = await requestLivePush(config, {
-        action, publicId, ...target, token,
-        ...(action === 'register' ? { enrollmentCode: code.trim(), subscription: subscription?.toJSON() } : {}),
-      })
-      if (result.code || typeof result.registered !== 'boolean') {
+      const target = { publicId, projectionVersion, dayPosition, stagePosition, token }
+      const result = await changeLivePushRegistration(config, action === 'register'
+        ? { ...target, action, enrollmentCode: code.trim(), subscription: subscription?.toJSON() }
+        : { ...target, action })
+      if (result.code || result.registered !== (action === 'register')) {
         setMessage(errorMessages[result.code ?? ''] ?? '通知の設定を変更できませんでした。')
         return
       }
       setPilot(previous => previous && ({ ...previous, registered: result.registered,
         subscriptionCurrent: result.subscriptionCurrent, deviceId: result.deviceId }))
       if (result.registered) {
-        rememberLivePushRegistration(publicId, target)
         const link = createPublicLiveTimetableUrl(location.origin, publicId)
         if (link) rememberLiveLink(link)
-      } else forgetLivePushRegistration(publicId, target)
+      }
       setCode('')
       setMessage(result.registered ? 'このStageの通知を登録しました。' : 'このStageの通知を解除しました。')
     } catch {
@@ -170,9 +168,8 @@ export function ClosedLivePushRegistrations({ config, publicId }:
     setBusy(true)
     setMessage('')
     try {
-      const result = await requestLivePush(config, { action: 'unregister', publicId, token, ...target })
-      if (result.registered !== false) throw new Error('Removal unsuccessful')
-      forgetLivePushRegistration(publicId, target)
+      const result = await changeLivePushRegistration(config, { action: 'unregister', publicId, token, ...target })
+      if (result.code || result.registered !== false) throw new Error('Removal unsuccessful')
       setTargets(readLivePushRegistrations(publicId))
       setMessage('このStageの通知を解除しました。')
     } catch {
