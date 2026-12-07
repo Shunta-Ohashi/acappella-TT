@@ -7,6 +7,7 @@ export const OLD_CLOUD_EVENT_MIGRATION_VERSION = '20261007120000'
 export const NEW_CLOUD_EVENT_MIGRATION_VERSION = '20261008110000'
 
 const AUTH_WORKSPACE_MIGRATION_VERSION = '20261007'
+// Accept a later version here only when the preflight verifies its catalog contract.
 const LATER_MIGRATIONS = {
   authorizedDelete: '20261008120000',
   rpcOnlyDelete: '20261008130000',
@@ -24,7 +25,6 @@ const LATER_MIGRATIONS = {
   liveTimetableOperatorUi: '20261021050414',
   liveTimetablePublicViewManagement: '20261127141022',
   liveTimetablePublicViewExecuteGuard: '20261202060505',
-  liveWebPushPilot: '20261204052854',
 }
 
 const LATER_MIGRATION_VERSIONS = Object.values(LATER_MIGRATIONS)

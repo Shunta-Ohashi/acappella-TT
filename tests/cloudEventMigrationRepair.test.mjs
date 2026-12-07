@@ -18,6 +18,7 @@ import {
 } from '../scripts/cloudEventMigrationCatalogRegression.mjs'
 
 const AUTH_VERSION = '20261007'
+const PILOT_VERSION = '20261204052854'
 const LATER_VERSIONS = {
   authorizedDelete: '20261008120000',
   rpcOnlyDelete: '20261008130000',
@@ -35,7 +36,6 @@ const LATER_VERSIONS = {
   liveTimetableOperatorUi: '20261021050414',
   liveTimetablePublicViewManagement: '20261127141022',
   liveTimetablePublicViewExecuteGuard: '20261202060505',
-  liveWebPushPilot: '20261204052854',
 }
 
 const createInspection = ({
@@ -596,6 +596,31 @@ test('authorized delete/page RPCのSECURITY DEFINERと実効EXECUTE契約をfail
     const result = analyzeCloudEventMigrationInspection(inspection)
     assert.equal(result.kind, 'unknown', check)
     assert.match(result.mismatches.join('\n'), new RegExp(check), check)
+  }
+})
+
+test('Web Push Pilotの履歴があると照合できないため確認・適用・再開を停止する', async t => {
+  for (const resume of [false, true]) {
+    const versions = [...createKnownVersions(OLD_CLOUD_EVENT_MIGRATION_VERSION), PILOT_VERSION]
+    if (resume) versions.push(NEW_CLOUD_EVENT_MIGRATION_VERSION)
+    const inspection = createInspection({ versions })
+    const repairMigration = t.mock.fn(async () => ({ ok: true }))
+    const options = {
+      databaseUrl: 'postgresql://test.invalid/postgres',
+      inspectTarget: async () => structuredClone(inspection),
+      repairMigration,
+    }
+    const check = await runCloudEventMigrationRepair(options)
+    assert.equal(check.plan.state, 'unknown')
+    for (const result of [check, await runCloudEventMigrationRepair({
+      ...options, apply: true, resume, confirmTarget: check.plan.targetFingerprint,
+    })]) {
+      assert.equal(result.ok, false)
+      assert.equal(result.code, 'UNKNOWN_STATE')
+      assert.deepEqual(result.plan.repairCommands, [])
+      assert.deepEqual(result.plan.mismatches, [`unknown migration history versions: ${PILOT_VERSION}`])
+    }
+    assert.equal(repairMigration.mock.callCount(), 0)
   }
 })
 
@@ -1602,7 +1627,7 @@ test('履歴移行成果物はread-only preflight・明示CLI repair・fixture�
   assert.match(guide, /where version = '20261008130000'/i)
   assert.match(guide, /where version = '20261008160000'/i)
   assert.match(guide, /ports `54322`, `54422`,\s+`54522`, or `54622`/i)
-  assert.match(guide, /All eighteen repository migrations have one explicit `BEGIN` \/ `COMMIT` boundary/i)
+  assert.match(guide, /All repository migrations have one explicit `BEGIN` \/ `COMMIT` boundary/i)
   assert.match(guide,
     /migration-history write is a separate runner responsibility[\s\S]*PostgreSQL catalog[\s\S]*supabase_migrations\.schema_migrations/i)
   const fullTransactionExercise = guide.slice(
@@ -1650,10 +1675,10 @@ test('履歴移行成果物はread-only preflight・明示CLI repair・fixture�
   assert.match(dbReadme, /cloudEventMigrationCatalogRegression\.mjs/)
   assert.ok(migrationFiles.includes('20261008110000_cloud_event_persistence.sql'))
   assert.ok(!migrationFiles.includes('20261007120000_cloud_event_persistence.sql'))
+  const repairSupportedVersions = KNOWN_CLOUD_EVENT_MIGRATION_VERSIONS
+    .filter(version => version !== OLD_CLOUD_EVENT_MIGRATION_VERSION)
   assert.deepEqual(
     migrationFiles.map(file => file.split('_')[0]).sort(),
-    KNOWN_CLOUD_EVENT_MIGRATION_VERSIONS
-      .filter(version => version !== OLD_CLOUD_EVENT_MIGRATION_VERSION)
-      .sort(),
+    [...repairSupportedVersions, PILOT_VERSION].sort(),
   )
 })
