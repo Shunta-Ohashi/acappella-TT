@@ -2,6 +2,9 @@ import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import test from 'node:test'
 import { runInNewContext } from 'node:vm'
+import { renderToStaticMarkup } from 'react-dom/server'
+import * as jsxRuntime from 'react/jsx-runtime'
+import ts from 'typescript'
 import {
   changeLivePushRegistration, readLivePushRegistrations, readLivePushRegistrationStatus,
 } from '../src/live/liveWebPushClient.ts'
@@ -312,6 +315,72 @@ test('暗号化準備で時間が進んだ後はHTTP送信直前にリースと�
     const expectedCalls = { accepted: [['send', sentTtl], ['finish', 'accepted']], waiting: [], stopped: [['finish', 'stopped']] }
     assert.deepEqual(calls, expectedCalls[status])
   }
+})
+
+test('初回の通知準備に失敗すると案内を表示し、再試行が成功すると登録に進める', async () => {
+  const file = new URL('../src/components/LivePushRegistration.tsx', import.meta.url)
+  const { outputText } = ts.transpileModule(readFileSync(file, 'utf8'), {
+    compilerOptions: { target: ts.ScriptTarget.ES2022, jsx: ts.JsxEmit.ReactJSX, module: ts.ModuleKind.CommonJS },
+  })
+  const state = []
+  let index = 0
+  let mountEffect
+  let onFocus
+  let key
+  let workerFailed = true
+  let workerPath = '/other-worker.js'
+  const exports = {}
+  const modules = {
+    react: {
+      useState(initial) {
+        const slot = index++
+        if (!(slot in state)) state[slot] = initial
+        return [state[slot], next => { state[slot] = typeof next === 'function' ? next(state[slot]) : next }]
+      },
+      useRef: current => ({ current }),
+      useEffect: effect => { mountEffect ??= effect },
+    },
+    'react/jsx-runtime': jsxRuntime,
+    '../live/liveTimetableRouting.ts': {},
+    '../live/liveWebPushClient.ts': {
+      requestLivePush: async () => ({ vapidPublicKey: key }),
+      async registerLivePushWorker() {
+        if (workerFailed) throw new Error('Synthetic Service Worker registration failure')
+        return { active: { scriptURL: `${origin}${workerPath}` },
+          pushManager: { getSubscription: async () => null } }
+      },
+      readLivePushToken: () => undefined,
+    },
+  }
+  runInNewContext(outputText, {
+    exports, require: name => modules[name], URL, location: { origin },
+    navigator: { locks: {}, serviceWorker: {} },
+    window: { isSecureContext: true, Notification: {}, PushManager: {}, addEventListener: (_, run) => { onFocus = run } },
+  })
+  const render = () => {
+    index = 0
+    return renderToStaticMarkup(exports.LivePushRegistration({ config: clientConfig, publicId, ...target }))
+  }
+  const settled = () => new Promise(resolve => setImmediate(resolve))
+  assert.equal(render(), '')
+  mountEffect()
+  await settled()
+  assert.equal(render(), '', '試験対象外ではパネルを出さない')
+  key = vapidPublicKey
+  onFocus()
+  await settled()
+  assert.match(render(), /role="status">通知を準備できません。/u)
+  assert.doesNotMatch(render(), /このStageの通知を受け取る/u)
+  workerFailed = false
+  onFocus()
+  await settled()
+  assert.match(render(), /role="status">通知を準備できません。/u)
+  assert.doesNotMatch(render(), /このStageの通知を受け取る/u)
+  workerPath = '/live-push-worker.js'
+  onFocus()
+  await settled()
+  assert.match(render(), /このStageの通知を受け取る/u)
+  assert.doesNotMatch(render(), /通知を準備できません/u)
 })
 
 test('Service WorkerはURLSearchParams.sizeがなくても安全な公開リンクだけを開く', async () => {

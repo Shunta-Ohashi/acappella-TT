@@ -39,9 +39,11 @@ export function LivePushRegistration({ config, publicId, projectionVersion, dayP
       if (operation.current.changing) return
       const sequence = ++operation.current.sequence
       const isCurrent = () => active && operation.current.sequence === sequence
+      let verifiedKey: string | undefined
       try {
         const { vapidPublicKey: key } = await requestLivePush(config, { action: 'config', publicId })
         if (!isCurrent() || !key || !/^B[A-Za-z0-9_-]{86}$/u.test(key)) return
+        verifiedKey = key
         if (!window.isSecureContext || !navigator.locks || !('serviceWorker' in navigator) || !('Notification' in window) ||
           !('PushManager' in window)) {
           setPilot({ key, error: 'この環境では通知を登録できません。iPhoneではホーム画面に追加したWebアプリから開いてください。' })
@@ -49,7 +51,9 @@ export function LivePushRegistration({ config, publicId, projectionVersion, dayP
         }
         const registration = await registerLivePushWorker()
         const ready = registration.active ? registration : await navigator.serviceWorker.ready
-        if (new URL(ready.active?.scriptURL ?? '/', location.origin).pathname !== '/live-push-worker.js') return
+        if (new URL(ready.active?.scriptURL ?? '/', location.origin).pathname !== '/live-push-worker.js') {
+          throw new Error('Unexpected Live Push service worker')
+        }
         const subscription = await ready.pushManager.getSubscription()
         const token = readLivePushToken()
         const status = token
@@ -61,9 +65,10 @@ export function LivePushRegistration({ config, publicId, projectionVersion, dayP
             : { registered: status.registered, subscriptionCurrent: status.subscriptionCurrent, deviceId: status.deviceId }),
         })
       } catch {
-        if (isCurrent()) setPilot(previous => previous && ({
-          ...previous, error: '通知を準備できません。時間をおいて開き直してください。',
-        }))
+        if (isCurrent()) setPilot(previous => {
+          const key = verifiedKey ?? previous?.key
+          return key ? { ...previous, key, error: '通知を準備できません。時間をおいて開き直してください。' } : undefined
+        })
       }
     }
     const onFocus = () => { void refresh() }
