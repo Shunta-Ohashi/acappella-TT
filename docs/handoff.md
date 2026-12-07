@@ -914,6 +914,12 @@
 - [旧履歴修復の新規指摘](https://github.com/Shunta-Ohashi/acappella-TT/pull/82#discussion_r4819896358)は、Web Push Pilotの #19 が履歴にあるだけで、Pilot用のテーブル・RPC・権限を照合せず修復可能と判定していた。合成した履歴で `old-only` になることを修正前に再現した。#19 をツールの検査対象外とし、同バージョンの履歴を見つけた場合は `UNKNOWN_STATE` で停止する。確認・適用・中断後の再開で修復コマンドが生成・実行されないことを回帰テストで確認した。#19 の適用済み記録は保持する。[履歴修復手順書](cloud-event-migration-history-repair.md#read-only-inspection-and-plan)
 - 関連35件と全Nodeテスト2,073件、変更ファイルのlintが成功。旧指摘2件について、模擬APIを使う画面処理の確認でも登録応答が失われた後の解除、公開中・公開停止中の同一Stage操作の順序を再確認した。
 
+### PR #82の配送期限の確認（2026-12-07 JST）
+
+- `a5053d0` 時点の [Balanced再レビュー](https://github.com/Shunta-Ohashi/acappella-TT/pull/82#pullrequestreview-6214492408) は `No open issues`。送信試行の確保応答が遅れた場合と、通知期限付近の動作は人による確認を求められた。
+- 模擬時計で、確保応答直後はリース残り8秒以下と通知期限残り1秒未満で外部送信を止めることを確認した。一方、旧版のEdge Functionは暗号化準備中に期限を過ぎるとHTTP送信を始めた。修正版は暗号化後にも両期限を確認し、受け付け可能な場合のみ最新の残り秒数をTTLに設定する。リース不足の `waiting` は消費済み試行を維持し、通知期限不足の `stopped` は試行を停止する。
+- 模擬の時計・DB応答・HTTP送信を使う回帰テストと公開Liveテスト25件、全Nodeテスト2,075件、変更ファイルのlint、対象Edge FunctionのDeno型検査が成功した。修正版のHosted検証には専用SupabaseへのEdge Function配備が必要。今回のEdge Function配備、実通知と実端末確認は未実施。
+
 ## 9. 新しいチャットでの再開と作業範囲
 
 最初に本書、ユーザー指示、実在するAGENTS.md、対象コード・READMEを読み、ブランチ・HEAD・未コミット差分を確認する。本書自体は未コミットの可能性があるので、保護したうえで再開する。根拠の追加に合わせて本書を更新する。

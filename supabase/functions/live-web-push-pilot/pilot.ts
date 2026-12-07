@@ -23,17 +23,45 @@ interface TestPush {
   id: string
   url: string
   expiresAt: number
+  leaseUntil: number
 }
+
+type SendResult = Response | 'waiting' | 'stopped'
 
 export interface PilotDependencies {
   config?: PilotConfig
   authenticate: (token: string) => Promise<string | undefined>
   rpc: (name: string, args: Record<string, unknown>) => Promise<unknown>
-  send: (subscription: PushSubscriptionData, push: TestPush) => Promise<Response>
+  send: (subscription: PushSubscriptionData, push: TestPush) => Promise<SendResult>
 }
 
 const managementTokenPattern = /^[0-9a-f]{64}$/u
 const base64url = /^[A-Za-z0-9_-]+$/u
+const pushTimeoutMs = 8000
+
+function readSendTtl(push: TestPush): number | 'waiting' | 'stopped' {
+  const now = Date.now()
+  const ttl = Math.floor((push.expiresAt - now) / 1000)
+  if (!Number.isFinite(ttl) || ttl < 1 || !Number.isFinite(push.leaseUntil)) return 'stopped'
+  return push.leaseUntil - now <= pushTimeoutMs ? 'waiting' : ttl
+}
+
+export async function dispatchPilotPush(
+  endpoint: string,
+  push: TestPush,
+  prepare: (ttl: number) => RequestInit,
+  send = fetch,
+): Promise<SendResult> {
+  const ttl = readSendTtl(push)
+  if (typeof ttl !== 'number') return ttl
+  const request = prepare(ttl)
+  const headers = new Headers(request.headers)
+  // Preparing and encrypting a request can take time after the initial claim check.
+  const currentTtl = readSendTtl(push)
+  if (typeof currentTtl !== 'number') return currentTtl
+  headers.set('TTL', String(currentTtl))
+  return send(endpoint, { ...request, headers, signal: AbortSignal.timeout(pushTimeoutMs) })
+}
 
 const record = (value: unknown): Record<string, unknown> | undefined =>
   typeof value === 'object' && value !== null && !Array.isArray(value)
@@ -155,30 +183,32 @@ const deliverTest = async (
     }
   }
   const subscription = readSubscription(claim.subscription)
-  const expiresAt = typeof claim.expiresAt === 'string' ? Date.parse(claim.expiresAt) : NaN
-  const leaseUntil = typeof claim.leaseUntil === 'string' ? Date.parse(claim.leaseUntil) : NaN
+  const push = {
+    id: notificationId,
+    url: createLivePushClickUrl(config.origin, config.publicId, target),
+    expiresAt: typeof claim.expiresAt === 'string' ? Date.parse(claim.expiresAt) : NaN,
+    leaseUntil: typeof claim.leaseUntil === 'string' ? Date.parse(claim.leaseUntil) : NaN,
+  }
+  const waiting = { status: 200, body: { status: 'waiting', nextAttemptAt: claim.leaseUntil } }
+  const ttl = subscription ? readSendTtl(push) : 'stopped'
   let outcome = 'stopped'
   let retryAt: string | null = null
-  const timeRemaining = expiresAt - Date.now()
-  if (subscription && timeRemaining >= 1000 && leaseUntil - Date.now() <= 8000) {
-    // A slow claim response must not start an HTTP request outside its lease.
-    // Leave the spent attempt for the next invocation to recover.
-    return { status: 200, body: { status: 'waiting', nextAttemptAt: claim.leaseUntil } }
-  }
-  if (subscription && timeRemaining >= 1000 && leaseUntil - Date.now() > 8000) {
+  // Leave a spent attempt with too little lease time for the next invocation to recover.
+  if (ttl === 'waiting') return waiting
+  if (subscription && typeof ttl === 'number') {
     try {
-      const response = await deps.send(subscription, {
-        id: notificationId, expiresAt,
-        url: createLivePushClickUrl(config.origin, config.publicId, target),
-      })
-      if (response.ok) outcome = 'accepted'
-      else if (response.status === 404 || response.status === 410) outcome = 'invalidated'
-      else if (response.status === 429 || response.status >= 500) {
-        outcome = 'retry'
-        retryAt = getRetryAt(response.headers.get('retry-after'))
-        if (response.status === 429 && !retryAt) outcome = 'stopped'
+      const response = await deps.send(subscription, push)
+      if (response === 'waiting') return waiting
+      if (response !== 'stopped') {
+        if (response.ok) outcome = 'accepted'
+        else if (response.status === 404 || response.status === 410) outcome = 'invalidated'
+        else if (response.status === 429 || response.status >= 500) {
+          outcome = 'retry'
+          retryAt = getRetryAt(response.headers.get('retry-after'))
+          if (response.status === 429 && !retryAt) outcome = 'stopped'
+        }
+        await response.body?.cancel().catch(() => {})
       }
-      await response.body?.cancel().catch(() => {})
     } catch {
       outcome = 'retry'
     }

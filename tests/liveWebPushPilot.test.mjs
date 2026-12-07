@@ -8,7 +8,9 @@ import {
 import {
   createLivePushClickUrl, readLiveHomeLink, readLivePushStage, resolveLivePushStage,
 } from '../src/live/liveWebPushRoute.ts'
-import { handlePilotRequest, readPilotConfig, readPushEndpoint } from '../supabase/functions/live-web-push-pilot/pilot.ts'
+import {
+  dispatchPilotPush, handlePilotRequest, readPilotConfig, readPushEndpoint,
+} from '../supabase/functions/live-web-push-pilot/pilot.ts'
 
 const origin = 'https://pilot.example.test'
 const publicId = '9aa2e973-d9ad-43c1-af5f-f42dd6e224f4'
@@ -231,6 +233,85 @@ test('配送候補がない場合は外部通信がなく、429はRetry-Afterを
     send: () => new Response(null, { status: 429, headers: { 'retry-after': '10' } }),
   }, headers)
   assert.deepEqual(await result.json(), { status: 'retry', candidates: 1, attempt: 1 })
+})
+
+test('配送確保の応答が遅れた場合はリースと通知期限の境界で送信を止める', async t => {
+  const claimAt = Date.parse('2026-12-07T00:00:00Z')
+  const leaseUntil = new Date(claimAt + 20000).toISOString()
+  let now = claimAt
+  t.mock.method(Date, 'now', () => now)
+  for (const [claimDelay, expiresAfter, status] of [
+    [11999, 180000, 'accepted'],
+    [12000, 180000, 'waiting'],
+    [20001, 180000, 'waiting'],
+    [2000, 3000, 'accepted'],
+    [2001, 3000, 'stopped'],
+    [3001, 3000, 'stopped'],
+  ]) {
+    now = claimAt
+    const calls = []
+    const result = await call('send_test', { deviceId, notificationId }, {
+      authenticate: () => operatorId,
+      async rpc(name, args) {
+        if (name === 'claim_live_push_pilot_test') {
+          now += claimDelay
+          return { status: 'claimed', attempt: 2, leaseUntil, subscription,
+            expiresAt: new Date(claimAt + expiresAfter).toISOString() }
+        }
+        assert.equal(name, 'finish_live_push_pilot_test')
+        assert.equal(args.p_attempt, 2)
+        calls.push(args.p_outcome)
+        return args.p_outcome
+      },
+      send: () => { calls.push('send'); return new Response(null, { status: 201 }) },
+    }, { authorization: 'Bearer synthetic-jwt' })
+    const body = await result.json()
+    assert.equal(body.status, status)
+    if (status === 'waiting') assert.equal(body.nextAttemptAt, leaseUntil)
+    const expectedCalls = { accepted: ['send', 'accepted'], waiting: [], stopped: ['stopped'] }
+    assert.deepEqual(calls, expectedCalls[status])
+  }
+})
+
+test('暗号化準備で時間が進んだ後はHTTP送信直前にリースと残りTTLを再確認する', async t => {
+  const claimAt = Date.parse('2026-12-07T00:00:00Z')
+  const leaseUntil = claimAt + 20000
+  let now = claimAt
+  t.mock.method(Date, 'now', () => now)
+  for (const { startsAfter, prepTime, expiresAfter, status, sentTtl } of [
+    { startsAfter: 0, prepTime: 1500, expiresAfter: 8000, status: 'accepted', sentTtl: '6' },
+    { startsAfter: 0, prepTime: 1001, expiresAfter: 1000, status: 'stopped' },
+    { startsAfter: 11999, prepTime: 1, expiresAfter: 180000, status: 'waiting' },
+    { startsAfter: 11999, prepTime: 8200, expiresAfter: 180000, status: 'waiting' },
+  ]) {
+    now = claimAt + startsAfter
+    const calls = []
+    const result = await call('send_test', { deviceId, notificationId }, {
+      authenticate: () => operatorId,
+      rpc(name, args) {
+        if (name === 'claim_live_push_pilot_test') {
+          return { status: 'claimed', attempt: 2, subscription,
+            leaseUntil: new Date(leaseUntil).toISOString(), expiresAt: new Date(claimAt + expiresAfter).toISOString() }
+        }
+        assert.equal(name, 'finish_live_push_pilot_test')
+        calls.push(['finish', args.p_outcome])
+        return args.p_outcome
+      },
+      send: (device, push) => dispatchPilotPush(device.endpoint, push, ttl => {
+        now += prepTime
+        return { method: 'POST', headers: { TTL: String(ttl) } }
+      }, (endpoint, options) => {
+        assert.equal(endpoint, subscription.endpoint)
+        calls.push(['send', options.headers.get('TTL')])
+        return new Response(null, { status: 201 })
+      }),
+    }, { authorization: 'Bearer synthetic-jwt' })
+    const body = await result.json()
+    assert.equal(body.status, status)
+    if (status === 'waiting') assert.equal(body.nextAttemptAt, new Date(leaseUntil).toISOString())
+    const expectedCalls = { accepted: [['send', sentTtl], ['finish', 'accepted']], waiting: [], stopped: [['finish', 'stopped']] }
+    assert.deepEqual(calls, expectedCalls[status])
+  }
 })
 
 test('Service WorkerはURLSearchParams.sizeがなくても安全な公開リンクだけを開く', async () => {

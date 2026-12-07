@@ -1,7 +1,7 @@
 import { createClient } from '@supabase/supabase-js'
 // @ts-types="npm:@types/web-push@3.6.4"
 import webPush from 'web-push'
-import { handlePilotRequest, readPilotConfig } from './pilot.ts'
+import { dispatchPilotPush, handlePilotRequest, readPilotConfig } from './pilot.ts'
 
 interface EdgeRuntime {
   env: { get: (name: string) => string | undefined }
@@ -41,18 +41,17 @@ runtime.serve(request => handlePilotRequest(request, {
   },
   async send(subscription, push) {
     if (!vapid) throw new Error('VAPID is not configured')
-    const ttl = Math.floor((push.expiresAt - Date.now()) / 1000)
-    if (ttl < 1) return new Response(null, { status: 400 })
-    const details = webPush.generateRequestDetails(subscription, JSON.stringify({
-      kind: 'pilot-test', id: push.id, url: push.url, expiresAt: push.expiresAt,
-      body: 'アカペラTTのテスト通知です',
-    }), { vapidDetails: vapid, TTL: ttl, topic: push.id.replaceAll('-', ''), contentEncoding: 'aes128gcm' })
-    return fetch(subscription.endpoint, {
-      method: details.method,
-      headers: new Headers(Object.entries(details.headers).map(([name, value]) => [name, String(value)])),
-      body: details.body ? new Uint8Array(details.body) : undefined,
-      redirect: 'error',
-      signal: AbortSignal.timeout(8000),
+    return dispatchPilotPush(subscription.endpoint, push, ttl => {
+      const details = webPush.generateRequestDetails(subscription, JSON.stringify({
+        kind: 'pilot-test', id: push.id, url: push.url, expiresAt: push.expiresAt,
+        body: 'アカペラTTのテスト通知です',
+      }), { vapidDetails: vapid, TTL: ttl, topic: push.id.replaceAll('-', ''), contentEncoding: 'aes128gcm' })
+      return {
+        method: details.method,
+        headers: Object.entries(details.headers).map(([name, value]) => [name, String(value)]),
+        body: details.body ? new Uint8Array(details.body) : undefined,
+        redirect: 'error',
+      }
     })
   },
 }))

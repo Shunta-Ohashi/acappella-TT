@@ -239,6 +239,9 @@ Web アプリと Android Chrome。Apple Developer Program への登録は不要�
   `--notification-id` に指定して再試行する。`accepted` はpushサービスの受付で、端末表示は実機で確認する。
   試験送信でも3分・3回の制約を使う。公開の切替・投影・端末購読・Stage再登録で途中の試行を引き継がない。
   Pilotでは公開管理revisionを照合するため、担当変更などで管理revisionが進んだ場合も古い試行を停止する。
+  配送確保の応答後と暗号化準備が終わった送信直前に時間を確認する。通知期限まで1秒未満なら停止し、
+  試行の確保期限まで8秒以下なら送信せず `waiting` を返す。消費済み試行はDBに残し、元の期限を延長しない。
+  送信時にpushサービスへ渡すTTLは、送信直前の残り秒数を切り捨てた値にする。
   定期実行、進行用outbox、試験データの定期掃除は後続。Hosted試験の終了時に対象を識別して試験データを掃除する。
 - ローカルでは `node --test tests/liveWebPushPilot.test.mjs tests/publicLiveTimetable.test.mjs`、
   Denoの型検査、全migrationを適用した使い捨てDBで `supabase/tests/live_web_push_pilot.sql` を使う。
